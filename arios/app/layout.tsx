@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Saira } from "next/font/google";
+import { Montserrat, Saira } from "next/font/google";
 import "./globals.css";
 import TabBar from "./TabBar";
 import { getLang } from "@/lib/lang";
@@ -11,6 +11,14 @@ const brandFont = Saira({
   weight: ["500", "600", "700"],
   style: ["normal", "italic"],
   variable: "--font-brand",
+  display: "swap",
+});
+
+// LIFE LINE GARAGE のロゴの文字（横型ロゴの「LIFE LINE / GARAGE」）用。幅の広い幾何学的なサンセリフ。
+const logoFont = Montserrat({
+  subsets: ["latin"],
+  weight: ["600", "700"],
+  variable: "--font-logo",
   display: "swap",
 });
 
@@ -63,7 +71,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="ja" className={brandFont.variable}>
+    <html lang="ja" className={`${brandFont.variable} ${logoFont.variable}`}>
       <body>
         {children}
         <TabBar />

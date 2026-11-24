@@ -9,6 +9,7 @@
   --primary: #ffc61a; /* 主要ボタン。愛車のイエローに合わせた鮮やかな黄 */
   --card: #141416;
   --border: #26262a;
+  --charcoal: #1f2023; /* LIFE LINE GARAGE のロゴを置くダークチャコール */
 }
 
 @theme inline {
@@ -19,6 +20,7 @@
   --color-primary: var(--primary);
   --color-card: var(--card);
   --color-border: var(--border);
+  --color-charcoal: var(--charcoal);
 }
 
 html,

@@ -1,7 +1,7 @@
 {
   "name": "LIFE LINE GARAGE",
   "short_name": "LIFE LINE GARAGE",
-  "description": "車を売りたい人と買いたい人をつなぐ、ARIOSのマッチングサービス。",
+  "description": "Every car's history, carried into the future. 一台ごとの歴史を、100年残す。",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

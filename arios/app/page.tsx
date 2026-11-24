@@ -1,5 +1,5 @@
 import Link from "next/link";
-import Wordmark from "./Wordmark";
+import { MainLogo } from "./Wordmark";
 import LangToggle from "./LangToggle";
 import { getCurrentUser } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -14,19 +14,29 @@ import { throwIfDbError } from "@/lib/db";
 export const dynamic = "force-dynamic";
 
 // メインキャッチ＋サブコピー（未ログイン/ログイン後で共通）。
+// トップのメッセージは英日の2行で固定（ブランド表示。2026-11-23 秋葉さんの依頼）。サブコピーは言語に合わせる。
 function Hero({ t, compact = false }: { t: (k: string) => string; compact?: boolean }) {
   return (
     <>
-      <h1 className={`${compact ? "mt-6 text-xl" : "mt-8 text-2xl"} leading-snug font-semibold`}>
-        {t("top_hero1")}
+      <h1
+        className={`${compact ? "mt-6 text-xl" : "mt-8 text-2xl"} leading-snug font-semibold`}
+        style={{ fontFamily: "var(--font-logo), system-ui, sans-serif" }}
+      >
+        Every car&apos;s history,
         <br />
-        {t("top_hero2")}
+        carried into the future.
       </h1>
+      <p className="mt-2 text-[15px] font-medium text-accent">一台ごとの歴史を、100年残す。</p>
       <p className="mt-4 text-left text-[13px] leading-relaxed whitespace-pre-line text-muted">
         {t("top_sub")}
       </p>
     </>
   );
+}
+
+// 運営表示（ARIOS は目立たせない）。
+function OperatedBy({ className = "" }: { className?: string }) {
+  return <p className={`text-center text-[11px] tracking-wide text-muted/70 ${className}`}>Operated by ARIOS</p>;
 }
 
 // メーカー×車種のマッチ判定キー（日英の表記ゆれ・空白の違いをそろえる）。
@@ -45,9 +55,7 @@ export default async function Home() {
           <LangToggle lang={lang} />
         </div>
         <header className="text-center">
-          <div className="flex justify-center">
-            <Wordmark />
-          </div>
+          <MainLogo />
           <Hero t={t} />
           <p className="mt-5 text-xs text-muted">{t("top_lead_guest")}</p>
         </header>
@@ -67,7 +75,7 @@ export default async function Home() {
           </Link>
         </div>
 
-        <p className="mt-10 text-center text-xs text-muted">{t("top_footer")}</p>
+        <OperatedBy className="mt-10" />
 
         <p className="mt-6 text-center">
           <Link
@@ -175,9 +183,7 @@ export default async function Home() {
         <LangToggle lang={lang} />
       </div>
       <header className="text-center">
-        <div className="flex justify-center">
-          <Wordmark />
-        </div>
+        <MainLogo compact />
         <Hero t={t} compact />
       </header>
 
@@ -214,7 +220,7 @@ export default async function Home() {
         ))}
       </section>
 
-      <p className="mt-12 text-center text-xs text-muted">{t("top_footer")}</p>
+      <OperatedBy className="mt-12" />
     </main>
   );
 }
