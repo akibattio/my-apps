@@ -1,6 +1,6 @@
 import { adminDb } from "@/lib/auth";
 import Link from "next/link";
-import { STATUS_LABEL, KIND_LABEL, STATUS_ACTIVE } from "./constants";
+import { STATUS_LABEL, KIND_LABEL, STATUS_ACTIVE, needsOwnerName } from "./constants";
 import { throwIfDbError } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
@@ -17,19 +17,25 @@ export default async function InquiriesPage() {
   const { db: supabase } = await adminDb();
   const { data: inquiries, error } = await supabase
     .from("inquiries")
-    .select("id, kind, manufacturer, model, price, name, contact, message, status, created_at")
+    .select("id, kind, manufacturer, model, price, name, contact, message, status, party_type, owner_name, created_at")
     .order("created_at", { ascending: false });
   throwIfDbError(error, "admin/inquiries");
 
   const list = inquiries ?? [];
   const openCount = list.filter((i) => STATUS_ACTIVE.includes(i.status)).length;
+  const ownerMissing = list.filter((i) => needsOwnerName(i)).length;
 
   return (
     <div>
       <header className="mb-6 flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold">登録一覧</h1>
-          <p className="mt-1 text-sm text-muted">未対応 {openCount} 件 / 全 {list.length} 件</p>
+          <p className="mt-1 text-sm text-muted">
+            未対応 {openCount} 件 / 全 {list.length} 件
+            {ownerMissing > 0 && (
+              <span className="ml-2 text-amber-300">オーナー名 未入力 {ownerMissing} 件</span>
+            )}
+          </p>
         </div>
         <div className="flex gap-2 text-sm">
           <Link href="/buy" className="rounded-full border border-border px-4 py-2 text-muted">
@@ -80,6 +86,11 @@ export default async function InquiriesPage() {
                         {kind}
                       </span>
                       {carName || "車種未設定"}
+                      {needsOwnerName(i) && (
+                        <span className="ml-2 rounded-full border border-amber-300/40 bg-amber-300/10 px-1.5 py-0.5 text-[10px] text-amber-300">
+                          オーナー名 未入力
+                        </span>
+                      )}
                     </span>
                     <span className="mt-0.5 block truncate text-sm text-muted">{snippet}</span>
                   </span>

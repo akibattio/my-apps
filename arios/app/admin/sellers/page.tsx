@@ -6,6 +6,7 @@ import {
   STATUS_ACTIVE,
   REGISTERED_BY_LABEL,
   REGISTERED_BY_STYLE,
+  needsOwnerName,
 } from "../inquiries/constants";
 import RowLink from "../RowLink";
 import { carKey } from "@/lib/carname";
@@ -27,6 +28,7 @@ type Row = {
   contact: string | null;
   contact_method: string | null;
   vin: string | null;
+  owner_name: string | null;
   created_at: string;
 };
 
@@ -38,7 +40,7 @@ export default async function SellersPage() {
   const { data, error } = await supabase
     .from("inquiries")
     .select(
-      "id, manufacturer, model, price, priority, party_type, name, company, registered_by, contact, contact_method, vin, created_at"
+      "id, manufacturer, model, price, priority, party_type, name, company, registered_by, contact, contact_method, vin, owner_name, created_at"
     )
     .eq("kind", "SELL")
     .in("status", STATUS_ACTIVE)
@@ -110,6 +112,9 @@ export default async function SellersPage() {
                   <td className={`${td} tabular-nums font-medium text-accent`}>{yen(s.price)}</td>
                   <td className={`${td} text-xs text-muted`}>
                     {s.party_type ? PARTY_LABEL[s.party_type] ?? s.party_type : "—"}
+                    {needsOwnerName(s) && (
+                      <span className="mt-1 block whitespace-nowrap text-[10px] text-amber-300">オーナー名 未入力</span>
+                    )}
                   </td>
                   <td className={`${td} text-xs text-muted`}>
                     {s.contact ? `${methodLabel(s.contact_method)} ${s.contact}` : "—"}

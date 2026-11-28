@@ -56,3 +56,13 @@ export const SOURCE_LABEL: Record<string, string> = {
   WEB_FORM: "Webフォーム",
   WHATSAPP: "WhatsApp",
 };
+
+// 仲介・業者の売りたい登録で、オーナー本人の名前（非公開）が空の物。運営が後追いで確かめて書き足す目印。
+export function needsOwnerName(r: {
+  kind?: string | null;
+  party_type: string | null;
+  owner_name: string | null;
+}): boolean {
+  if (r.kind != null && r.kind !== "SELL") return false;
+  return (r.party_type === "BROKER" || r.party_type === "DEALER") && !(r.owner_name ?? "").trim();
+}
