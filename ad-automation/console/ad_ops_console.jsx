@@ -127,6 +127,9 @@ export default function AdOpsConsole() {
   const [proposals, setProposals] = useState(SAMPLE_PROPOSALS);
   const [openClient, setOpenClient] = useState(null);
   const [clientTab, setClientTab] = useState("seika"); // クライアントページ内タブ：成果/目標/アカウント/契約
+  const [chTab, setChTab] = useState("total"); // 成果の中のタブ：全体/Google/Meta/Yahoo!/Microsoft（社を移ったら全体に戻す）
+  const [rgTabs, setRgTabs] = useState([]);
+  useEffect(() => { setChTab("total"); setRgTabs([]); }, [openClient]);
   const [DATA, setDATA] = useState(SAMPLE_DATA);
   const [dataInfo, setDataInfo] = useState(null);
   const [targets, setTargets] = useState({});
@@ -742,15 +745,21 @@ export default function AdOpsConsole() {
                 <CTab id="keiyaku" label="契約" />
               </div>
 
-              {clientTab === "seika" && (<>
-              <RgReport slug={(cl.accts.find((a) => a.reportSlug) || {}).reportSlug} />
-              {assetPerf && assetPerf.byAccount[`${cl.client}|google`] && (
-                <AssetPerformance byMonth={assetPerf.byAccount[`${cl.client}|google`]} months={assetPerf.months || []} generated={assetPerf.generated} />
-              )}
-              <div className="no-print"><PeriodSummary key={cl.client} history={periodData} client={cl.client} /></div>
-              <SectionTitle icon={<Table2 size={16} color="#0891b2" />} title="媒体別の成果" note="この社の各アカウントの成果。手法別（検索/PMax等）・月次推移も表示。接続/トークンは『アカウント管理』タブへ。" />
-              <div style={{ display: "grid", gridTemplateColumns: "1fr", gap: 12, marginBottom: 22 }}>
-                {cl.accts.map((c) => {
+              {clientTab === "seika" && (() => {
+                // 全体／メディアごとのタブ。出すのは、この社に口座がある媒体と、Report GLASS のレポートにある媒体
+                const chs = CH_ORDER.filter((t) => t === "total" || cl.accts.some((a) => chOf(a.media) === t) || rgTabs.includes(t));
+                const ch = chs.includes(chTab) ? chTab : "total";
+                const inCh = (m) => ch === "total" || chOf(m) === ch;
+                const accts = cl.accts.filter((a) => ch !== "total" && chOf(a.media) === ch);
+                const props = cProps.filter((p) => inCh(p.media));
+                const alerts = cAlerts.filter((al) => inCh(al.c.media));
+                return (<>
+              <ChannelTabs chs={chs} value={ch} onChange={setChTab} />
+              <RgReport slug={(cl.accts.find((a) => a.reportSlug) || {}).reportSlug} tab={ch} onTabs={setRgTabs} />
+              {ch === "total" && <div className="no-print"><PeriodSummary key={cl.client} history={periodData} client={cl.client} /></div>}
+              {accts.length > 0 && <SectionTitle icon={<Table2 size={16} color="#0891b2" />} title="媒体別の成果" note="この社の各アカウントの成果。手法別（検索/PMax等）・月次推移も表示。接続/トークンは『アカウント管理』タブへ。" />}
+              <div style={{ display: "grid", gridTemplateColumns: "1fr", gap: 12, marginBottom: accts.length ? 22 : 0 }}>
+                {accts.map((c) => {
                   const s = CONN[c.status]; const h = healthOf(c);
                   const tok = c.tokenDays >= 999 ? "無期限" : c.tokenDays === 0 ? "失効" : `残 ${c.tokenDays}日`;
                   const tokC = c.tokenDays >= 999 ? "#0891b2" : c.tokenDays === 0 ? "#dc2626" : c.tokenDays <= 7 ? "#d97706" : "#475569";
@@ -786,17 +795,17 @@ export default function AdOpsConsole() {
               </div>
 
               <div className="no-print">
-                <SectionTitle icon={<Zap size={16} color="#0891b2" />} title="この社の承認待ち" note={cProps.length ? "" : "承認待ちはありません。"} />
-                <div style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: cProps.length ? 22 : 8 }}>
-                  {cProps.map((p) => <ProposalCard key={p.id} p={p} decide={decide} onClient={null} hideClient url={propUrl(p)} />)}
+                <SectionTitle icon={<Zap size={16} color="#0891b2" />} title="この社の承認待ち" note={props.length ? "" : "承認待ちはありません。"} />
+                <div style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: props.length ? 22 : 8 }}>
+                  {props.map((p) => <ProposalCard key={p.id} p={p} decide={decide} onClient={null} hideClient url={propUrl(p)} />)}
                 </div>
               </div>
 
-              {cAlerts.length > 0 && (
+              {alerts.length > 0 && (
                 <>
                   <SectionTitle icon={<AlertTriangle size={16} color="#d97706" />} title="この社のアラート" />
                   <div style={{ background: "#fff", border: "1px solid #eaeeec", borderRadius: 12, boxShadow: "0 1px 2px rgba(16,42,31,.04)", overflow: "hidden" }}>
-                    {cAlerts.map((al, i) => (
+                    {alerts.map((al, i) => (
                       <div key={i} style={{ display: "flex", alignItems: "center", gap: 9, padding: "11px 13px", borderTop: i ? "1px solid #f1f5f4" : "none" }}>
                         <Circle size={9} fill={SEV[al.sev].dot} color={SEV[al.sev].dot} />
                         <MediaPill m={al.c.media} /><span style={{ fontSize: 12.5, color: "#475569" }}>{al.msg}</span>
@@ -805,7 +814,12 @@ export default function AdOpsConsole() {
                   </div>
                 </>
               )}
-              </>)}
+              {/* アセット別の成果は Google広告のタブのいちばん下（2026-12-14 秋葉さん指示） */}
+              {ch === "google" && assetPerf && assetPerf.byAccount[`${cl.client}|google`] && (
+                <AssetPerformance byMonth={assetPerf.byAccount[`${cl.client}|google`]} months={assetPerf.months || []} generated={assetPerf.generated} />
+              )}
+              </>);
+              })()}
 
               {/* 目標 */}
               {clientTab === "mokuhyo" && (
@@ -2130,15 +2144,30 @@ function SearchTermsPanel({ byMonth }) {
 // 出し方は Report GLASS の管理画面に合わせる（2026-11-25 秋葉さん指示）：タブの名前・並びはレポート自身のもの、
 // 灰色の台に並べて選んだタブを紺で塗る、右上に「月」の選択。色は Report GLASS の管理画面の値。
 const RG = { ink: "#1a1d24", sub: "#5b616e", line: "#e4e7ec", bg: "#f6f7f9", brand: "#0f3d5c" };
-function RgReport({ slug }) {
+// 成果のタブ（2026-12-14 秋葉さん指示「全体／メディアごとでタブを分ける」）。並びは Report GLASS の管理画面と同じ。
+const CH_ORDER = ["total", "google", "meta", "yahoo", "ms"];
+const CH_LABEL = { total: "全体", google: "Google広告", meta: "Meta広告", yahoo: "Yahoo!広告", ms: "Microsoft広告" };
+const chOf = (m) => ((m || "").indexOf("yahoo") === 0 ? "yahoo" : m === "microsoft" ? "ms" : m);
+function ChannelTabs({ chs, value, onChange }) {
+  return (
+    <div style={{ display: "flex", gap: 4, background: RG.bg, padding: 3, borderRadius: 10, width: "fit-content", marginBottom: 12, flexWrap: "wrap" }}>
+      {chs.map((t) => (
+        <button key={t} onClick={() => onChange(t)} style={{ fontSize: 12.5, fontWeight: 700, border: "none", borderRadius: 8, padding: "7px 18px", cursor: "pointer",
+          background: t === value ? RG.brand : "transparent", color: t === value ? "#fff" : RG.sub }}>{CH_LABEL[t] || t}</button>
+      ))}
+    </div>
+  );
+}
+// Report GLASS のレポート。タブは外の ChannelTabs が持ち、ここでは枠の中のタブを押して合わせる（枠の中のタブ列は Report GLASS の埋め込み表示で隠れている）。
+function RgReport({ slug, tab, onTabs }) {
   const [months, setMonths] = useState(null);
   const [month, setMonth] = useState("");
-  const [tabs, setTabs] = useState([]);
+  const [inner, setInner] = useState([]); // 枠の中にあるタブ（この月のレポートにある媒体）
   const [h, setH] = useState(640);
   const [err, setErr] = useState("");
   const ref = useRef(null);
   useEffect(() => {
-    setMonths(null); setErr(""); setTabs([]);
+    setMonths(null); setErr(""); setInner([]);
     if (!slug) return;
     fetch(`./rg/${slug}/months`, { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : r.json().catch(() => ({})).then((j) => Promise.reject(j.error || r.status))))
@@ -2148,19 +2177,20 @@ function RgReport({ slug }) {
   const doc = () => { try { return ref.current && ref.current.contentDocument; } catch (e) { return null; } };
   // 文書全体の高さは枠の高さ以上になって縮まないので、レポートの本体（body の中身）の高さで合わせる
   const fit = () => { const d = doc(); if (d && d.body) setH(Math.max(420, Math.ceil(d.body.getBoundingClientRect().height) + 16)); };
-  const onLoad = () => {
-    const d = doc(); if (!d) return;
-    const st = d.createElement("style"); st.textContent = ".edit-tools{display:none!important}"; d.head.appendChild(st);
-    const ts = [...d.querySelectorAll("#tabs .tab")].map((t) => ({ t: t.dataset.t, label: t.textContent.trim(), active: t.classList.contains("active") }));
-    setTabs(ts);
-    setTimeout(fit, 300); setTimeout(fit, 1200);
-  };
   const show = (t) => {
     const d = doc(); const b = d && d.querySelector(`#tabs .tab[data-t="${t}"]`);
     if (b) b.click();
-    setTabs((ts) => ts.map((x) => ({ ...x, active: x.t === t })));
     setTimeout(fit, 120);
   };
+  const onLoad = () => {
+    const d = doc(); if (!d) return;
+    const st = d.createElement("style"); st.textContent = ".edit-tools{display:none!important}"; d.head.appendChild(st);
+    const ts = [...d.querySelectorAll("#tabs .tab")].map((t) => t.dataset.t);
+    setInner(ts); if (onTabs) onTabs(ts);
+    show(tab || "total");
+    setTimeout(fit, 300); setTimeout(fit, 1200);
+  };
+  useEffect(() => { show(tab || "total"); }, [tab]);
   const box = { background: "#fff", border: `1px solid ${RG.line}`, borderRadius: 10, marginBottom: 22 };
   const note = (t) => <div style={{ ...box, padding: "14px 16px", fontSize: 12.5, color: RG.sub }}>{t}</div>;
   if (!slug) return note("この社は Report GLASS の識別名が未設定のため、レポートを出せません（Report GLASS の対応表に登録すると出ます）。");
@@ -2169,25 +2199,22 @@ function RgReport({ slug }) {
     : `Report GLASS のレポートを読めませんでした（${err}）。`);
   if (!months) return note("Report GLASS のレポートを読み込み中…");
   if (!months.length) return note("この社の Report GLASS のレポートはまだありません（Report GLASS で作成すると出ます）。");
+  const missing = inner.length > 0 && tab && !inner.includes(tab);
   return (
     <div style={{ marginBottom: 22 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "0 0 8px", flexWrap: "wrap" }}>
-        <div style={{ display: "flex", gap: 4, background: RG.bg, padding: 3, borderRadius: 10 }}>
-          {tabs.map((x) => (
-            <button key={x.t} onClick={() => show(x.t)} style={{ fontSize: 12.5, fontWeight: 700, border: "none", borderRadius: 8, padding: "7px 18px", cursor: "pointer",
-              background: x.active ? RG.brand : "transparent", color: x.active ? "#fff" : RG.sub }}>{x.label}</button>
-          ))}
-        </div>
+        <span style={{ fontSize: 12.5, fontWeight: 700, color: RG.ink }}>Report GLASS のレポート</span>
         <span style={{ flex: 1 }} />
         <label style={{ fontSize: 11.5, color: RG.sub, fontWeight: 600, display: "inline-flex", alignItems: "center", gap: 5 }}>月
-          <select value={month} onChange={(e) => { setTabs([]); setMonth(e.target.value); }}
+          <select value={month} onChange={(e) => { setInner([]); setMonth(e.target.value); }}
             style={{ fontSize: 12.5, fontWeight: 700, border: `1px solid ${RG.line}`, borderRadius: 7, padding: "5px 9px", background: "#fff", color: RG.ink, cursor: "pointer" }}>
             {months.map((m) => <option key={m} value={m}>{m.replace("-", "年")}月</option>)}
           </select>
         </label>
       </div>
+      {missing && <div style={{ ...box, padding: "12px 14px", fontSize: 12.5, color: RG.sub, marginBottom: 8 }}>この月の Report GLASS のレポートには、{CH_LABEL[tab] || tab}の配信がありません。</div>}
       <iframe ref={ref} key={`${slug}-${month}`} title="Report GLASS" src={`./rg/${slug}/index.html?month=${month}&embed=1`} onLoad={onLoad}
-        style={{ width: "100%", height: h, border: `1px solid ${RG.line}`, borderRadius: 10, background: "#fff", display: "block" }} />
+        style={{ width: "100%", height: missing ? 0 : h, border: missing ? "none" : `1px solid ${RG.line}`, borderRadius: 10, background: "#fff", display: "block" }} />
     </div>
   );
 }
