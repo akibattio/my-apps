@@ -96,6 +96,16 @@ function platformUrl(media, acct, mcc, kind) {
   return null;
 }
 // 媒体キー→表示ラベル/系統。yahoo_search/yahoo_display はまとめて "yahoo" 扱い（フィルタ用）。
+// トークンの残り日数・稼働本数は、測っている媒体だけ数字を出す（測っていないのに「残 null日」「0本」と出ていた・2026-12-14）
+// トークン：Meta だけ残り日数を測る（999＝無期限）。Google・Yahoo!・Microsoft は測っていないので「—」
+// 稼働本数：Google・Meta だけ数える。Yahoo!・Microsoft は数えていないので「—」
+function tokLabel(c) {
+  if (c.tokenDays == null) return "—";
+  return c.tokenDays >= 999 ? "無期限" : c.tokenDays === 0 ? "失効" : `残 ${c.tokenDays}日`;
+}
+function cpLabel(c) {
+  return c.cp == null || /^(yahoo|microsoft)/.test(c.media || "") ? "—" : `${c.cp}本`;
+}
 function mediaFamily(m) { return (m || "").indexOf("yahoo") === 0 ? "yahoo" : m; }
 function DeliveryBadge({ c }) {
   const on = deliveryOf(c) === "active";
@@ -761,7 +771,7 @@ export default function AdOpsConsole() {
               <div style={{ display: "grid", gridTemplateColumns: "1fr", gap: 12, marginBottom: accts.length ? 22 : 0 }}>
                 {accts.map((c) => {
                   const s = CONN[c.status]; const h = healthOf(c);
-                  const tok = c.tokenDays >= 999 ? "無期限" : c.tokenDays === 0 ? "失効" : `残 ${c.tokenDays}日`;
+                  const tok = tokLabel(c);
                   const tokC = c.tokenDays >= 999 ? "#0891b2" : c.tokenDays === 0 ? "#dc2626" : c.tokenDays <= 7 ? "#d97706" : "#475569";
                   return (
                     <div key={c.id} style={{ background: "#fff", border: "1px solid #eaeeec", borderRadius: 14, boxShadow: "0 1px 3px rgba(16,42,31,.05),0 1px 2px rgba(16,42,31,.03)", padding: 15 }}>
@@ -774,7 +784,7 @@ export default function AdOpsConsole() {
                       </div>
                       <div style={{ fontSize: 11.5, color: "#64748b", fontFamily: "monospace", marginBottom: 3 }}>{c.acct}</div>
                       <div style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 11.5, color: tokC, fontWeight: 600, marginBottom: 12 }}>
-                        <KeyRound size={12} />トークン {tok} ・ 稼働 {c.cp}本{c.dailyBudget ? ` ・ 日予算 ${yen(c.dailyBudget)}` : ""} ・ 同期 {c.sync}</div>
+                        <KeyRound size={12} />トークン {tok} ・ 稼働 {cpLabel(c)}{c.dailyBudget ? ` ・ 日予算 ${yen(c.dailyBudget)}` : ""} ・ 同期 {c.sync}</div>
                       {c.metrics ? <AccountReport c={c} days={(dailyMap[`${c.client}|${c.media}`] || {}).days} byType={(dailyMap[`${c.client}|${c.media}`] || {}).byType} /> : (
                       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10, fontSize: 12 }}>
                         <MiniStat label="消化" value={yen(c.spend)} />
@@ -836,7 +846,7 @@ export default function AdOpsConsole() {
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(300px,1fr))", gap: 12 }}>
                     {cl.accts.map((c) => {
                       const s = CONN[c.status];
-                      const tok = c.tokenDays >= 999 ? "無期限" : c.tokenDays === 0 ? "失効" : `残 ${c.tokenDays}日`;
+                      const tok = tokLabel(c);
                       const tokC = c.tokenDays >= 999 ? "#0891b2" : c.tokenDays === 0 ? "#dc2626" : c.tokenDays <= 7 ? "#d97706" : "#475569";
                       return (
                         <div key={c.id} style={{ background: "#fff", border: "1px solid #eaeeec", borderRadius: 14, boxShadow: "0 1px 3px rgba(16,42,31,.05),0 1px 2px rgba(16,42,31,.03)", padding: 15 }}>
@@ -846,7 +856,7 @@ export default function AdOpsConsole() {
                           </div>
                           <div style={{ fontSize: 11.5, color: "#64748b", fontFamily: "monospace", marginBottom: 6 }}>{c.acct}</div>
                           <div style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 11.5, color: tokC, fontWeight: 600, marginBottom: 5 }}>
-                            <KeyRound size={12} />トークン {tok} ・ 稼働 {c.cp}本{c.dailyBudget ? ` ・ 日予算 ${yen(c.dailyBudget)}` : ""}</div>
+                            <KeyRound size={12} />トークン {tok} ・ 稼働 {cpLabel(c)}{c.dailyBudget ? ` ・ 日予算 ${yen(c.dailyBudget)}` : ""}</div>
                           <div style={{ fontSize: 11, color: "#94a3b8" }}>最終同期 {c.sync}</div>
                           {platformUrl(c.media, c.acct, dataInfo && dataInfo.googleMcc) && <a className="no-print" href={platformUrl(c.media, c.acct, dataInfo && dataInfo.googleMcc)} target="_blank" rel="noopener noreferrer" style={{ marginTop: 9, display: "inline-flex", alignItems: "center", gap: 4, fontSize: 10.5, fontWeight: 700, color: platformColor(c.media), textDecoration: "none", border: "1px solid #c7d2fe", borderRadius: 6, padding: "3px 9px" }}>↗ {platformLabel(c.media)}を開く</a>}
                         </div>
@@ -1123,7 +1133,7 @@ export default function AdOpsConsole() {
               <TableHead which="conn" cols={["クライアント", "連携先", "アカウントID", "接続状態", "トークン期限", "稼働CP", "最終同期"]} />
               {A.map((c, i) => {
                 const s = CONN[c.status];
-                const tok = c.tokenDays >= 999 ? "無期限" : c.tokenDays === 0 ? "失効" : `残 ${c.tokenDays}日`;
+                const tok = tokLabel(c);
                 const tokC = c.tokenDays >= 999 ? "#0891b2" : c.tokenDays === 0 ? "#dc2626" : c.tokenDays <= 7 ? "#d97706" : "#475569";
                 return (
                   <div key={c.id} onClick={() => goClient(c.client)} style={{ display: "grid", gridTemplateColumns: "1.4fr 0.8fr 1fr 0.9fr 0.9fr 0.6fr 0.8fr", alignItems: "center", padding: "10px 14px", fontSize: 12.5, borderTop: i ? "1px solid #f1f5f4" : "none", background: c.status !== "ok" ? s.bg : "#fff", cursor: "pointer" }}>
@@ -1132,7 +1142,7 @@ export default function AdOpsConsole() {
                     <span style={{ color: "#64748b", fontFamily: "monospace", fontSize: 11.5 }}>{c.acct}</span>
                     <span style={{ display: "flex", alignItems: "center", gap: 5, color: s.c, fontWeight: 600 }}><Circle size={8} fill={s.c} color={s.c} />{s.label}</span>
                     <span style={{ display: "flex", alignItems: "center", gap: 4, color: tokC, fontWeight: 600 }}><KeyRound size={12} />{tok}</span>
-                    <span style={{ color: "#475569" }}>{c.cp}本</span>
+                    <span style={{ color: "#475569" }}>{cpLabel(c)}</span>
                     <span style={{ color: c.sync === "今朝 09:00" ? "#94a3b8" : "#dc2626" }}>{c.sync}</span>
                   </div>
                 );
