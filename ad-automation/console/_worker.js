@@ -136,7 +136,31 @@ function checkMediaAccounts(next, prev, confirmSlug) {
 
 // 共有ストレージAPI（目標設定・アラート対応・承認・契約をスタッフ間で同期）。KV(STATE)に保存。認証の内側でのみ動く。
 // 2026-07-30: KV名前空間 adops-state を STATE としてバインド済み（全スタッフ共有ON）。
-const SECTIONS = ["targets", "targetsHistory", "alertOps", "approvals", "budgets", "mediaAccounts"];
+// 各社の「履歴」タブの記録（設定・変更・修正と理由。2026-12-14 秋葉さん指示）。monitor.py がアラートの出し分けに使う
+const CL_MEDIA = ["all", "google", "meta", "yahoo", "ms"];
+const CL_KIND = ["budget", "bid", "creative", "lp", "tracking", "pause", "other"];
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+function checkChangeLog(v) {
+  if (!isObj(v) || !Array.isArray(v.entries)) return "bad_shape";
+  if (v.entries.length > 3000) return "too_many";
+  const allowed = new Set(["id", "client", "media", "kind", "date", "until", "text", "checkDays", "by", "at"]);
+  for (const e of v.entries) {
+    if (!isObj(e)) return "bad_entry";
+    for (const k of Object.keys(e)) if (!allowed.has(k)) return `unknown_field:${k}`.slice(0, 40);
+    if (!str(e.id, 40) || !e.id) return "bad_id";
+    if (!str(e.client, 120) || !e.client.trim()) return "bad_client";
+    if (!CL_MEDIA.includes(e.media)) return "bad_media";
+    if (!CL_KIND.includes(e.kind)) return "bad_kind";
+    if (typeof e.date !== "string" || !DATE_RE.test(e.date)) return "bad_date";
+    if (!(e.until === undefined || e.until === "" || (typeof e.until === "string" && DATE_RE.test(e.until) && e.until >= e.date))) return "bad_until";
+    if (!str(e.text, 1000) || !e.text.trim()) return "bad_text";
+    if (![0, 7, 14, 30].includes(e.checkDays)) return "bad_check_days";
+    if (!(e.by === undefined || str(e.by, 40))) return "bad_by";
+    if (!(e.at === undefined || str(e.at, 40))) return "bad_at";
+  }
+  return null;
+}
+const SECTIONS = ["targets", "targetsHistory", "alertOps", "approvals", "budgets", "mediaAccounts", "changeLog"];
 async function handleState(request, env, url) {
   const kv = env.STATE;
   if (!kv) return jsonRes({ error: "kv_unbound" }); // KV未バインド時は空扱い→画面はlocalStorageにフォールバック
@@ -144,7 +168,7 @@ async function handleState(request, env, url) {
     const out = {};
     for (const s of SECTIONS) {
       const v = await kv.get(s);
-      out[s] = v ? JSON.parse(v) : (s === "targetsHistory" ? [] : {});
+      out[s] = v ? JSON.parse(v) : (s === "targetsHistory" ? [] : s === "changeLog" ? { entries: [] } : {});
     }
     return jsonRes(out);
   }
@@ -162,6 +186,8 @@ async function handleState(request, env, url) {
       let prev = null;
       try { prev = prevRaw ? JSON.parse(prevRaw) : null; } catch (e) { prev = null; }
       problem = checkMediaAccounts(data, prev, url.searchParams.get("confirmSlug") || "");
+    } else if (section === "changeLog") {
+      problem = checkChangeLog(data);
     } else if (section === "targetsHistory") {
       problem = Array.isArray(data) ? checkGeneric(data, 0) : "bad_shape";
     } else {

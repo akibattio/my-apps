@@ -115,6 +115,8 @@ jobs:
           python3 scripts/fetch_creative_weekly.py || true
           # アセット別の成果（Google・当月と先月・キーイベントごとの CV・サムネイル用の URL）→ console/assets.json（修正依頼#11・#15）
           python3 scripts/fetch_asset_performance.py || true
+          # Google広告の変更履歴（直近30日・読むだけ）→ console/changes.json。履歴タブと「記録の無い変更」のアラートに使う
+          python3 scripts/fetch_change_events.py || true
           # 月次時系列(最大14ヶ月・前年同月比/長期トレンド用)→ console/monthly.json
           python3 scripts/fetch_monthly_series.py || true
           # 月次キーワード別(直近4ヶ月・レポートタブのキーワード分析用)→ console/keywords.json

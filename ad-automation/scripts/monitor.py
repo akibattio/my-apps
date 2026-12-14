@@ -242,6 +242,8 @@ def build_message(alerts: list[dict], period: str, generated: str, n_proposals: 
             media = MEDIA_JP.get(x["media"], x["media"])
             lines.append(f"　{icon} {x['kind']}（{media}）")
             lines.append(f"　　{x['fact']}")
+            if x.get("note"):
+                lines.append(f"　　📝 {x['note']}")
             if x.get("approve"):
                 lines.append(f"　　→ 対応: {x['approve']}")
         blocks.append("\n".join(lines))
@@ -457,11 +459,31 @@ def main():
 
     # C：小さい・止まっている・始めたばかりの口座のアラートは、画面にも通知にも出さない
     alerts, quiet_n = quiet_filter(alerts, data, tdy)
-    # D：運用者が止めたアラートは通知から外す（画面はコンソールが同じ決まりで隠す）
-    ops = None
+    # 各社の「履歴」タブの記録で出し分ける（changelog_rules.py：停止・休業／記録を添える／効果確認／記録の無い変更）
+    ops, log_n, paused_n, extra = None, 0, 0, []
     try:
         import media_accounts as _ma
-        ops = _ma.kv_get_json("alertOps")
+    except Exception as e:
+        _ma = None
+        print("KV を読む部品を読めず:", err(e))
+    try:
+        import changelog_rules as _cl
+        entries = _cl.valid_entries(_ma.kv_get_json("changeLog") if _ma else None)
+        log_n = len(entries)
+        alerts, paused_n = _cl.apply(alerts, entries, tdy)
+        dj_accts = []
+        if daily_path.exists():
+            dj_accts = json.loads(daily_path.read_text(encoding="utf-8")).get("accounts", [])
+        extra += _cl.check_alerts(entries, dj_accts, tdy)
+        ch_path = PROJ / "console" / "changes.json"
+        if ch_path.exists():
+            extra += _cl.unlogged_alerts(entries, json.loads(ch_path.read_text(encoding="utf-8")), tdy)
+    except Exception as e:  # 読めないときは何も止めない（元のアラートを全部出す）
+        print("履歴の記録での出し分けをせず（全件を出す）:", err(e))
+    alerts += extra
+    # D：運用者が止めたアラートは通知から外す（画面はコンソールが同じ決まりで隠す）
+    try:
+        ops = _ma.kv_get_json("alertOps") if _ma else None
     except Exception as e:
         print("止めたアラートの一覧を読めず（全件を通知）:", err(e))
     send_alerts, held_n = snooze_filter(alerts, ops if isinstance(ops, dict) else None)
@@ -477,7 +499,8 @@ def main():
     # 2) console/data.json の alerts に反映（重要度順・表示用）
     data["alerts"] = sorted(
         [{"client": x["client"], "media": x["media"], "severity": x["severity"],
-          "kind": x["kind"], "fact": x["fact"], "approve": x["approve"]} for x in alerts],
+          "kind": x["kind"], "fact": x["fact"], "approve": x["approve"], **({"note": x["note"]} if x.get("note") else {})}
+         for x in alerts],
         key=lambda y: SEV_ORDER[y["severity"]])
     data["alertsGeneratedAt"] = generated
     data_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -489,6 +512,7 @@ def main():
     crit = sum(1 for x in alerts if x["severity"] == "critical")
     print(f"[monitor] アラート{len(alerts)}件（うち重大 {crit}）・小さい/停止/開始直後の口座で出さない {quiet_n}件"
           f"・運用者が止めて通知しない {held_n}件 / 通知: {result}")
+    print(f"[monitor] 履歴の記録{log_n}件・停止/休業で出さない{paused_n}件・効果確認と記録の無い変更 {len(extra)}件")
 
 
 if __name__ == "__main__":

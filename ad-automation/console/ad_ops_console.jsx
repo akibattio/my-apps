@@ -176,6 +176,7 @@ export default function AdOpsConsole() {
     if (j.approvals) setApprovals(j.approvals);
     if (j.budgets) setBudgets(j.budgets);
     if (j.mediaAccounts && Array.isArray(j.mediaAccounts.list)) setMediaAccounts(j.mediaAccounts);
+    if (j.changeLog && Array.isArray(j.changeLog.entries)) setChangeLog(j.changeLog);
     return true;
   };
   useEffect(() => {
@@ -190,6 +191,7 @@ export default function AdOpsConsole() {
       if (has(j.approvals)) setApprovals(j.approvals); else { const a = ls("adops_approvals", "{}"); if (has(a)) putState("approvals", a); }
       if (has(j.budgets)) setBudgets(j.budgets); else { const bg = ls("adops_budgets", "{}"); if (has(bg)) putState("budgets", bg); }
       if (j.mediaAccounts && Array.isArray(j.mediaAccounts.list)) setMediaAccounts(j.mediaAccounts);
+      if (j.changeLog && Array.isArray(j.changeLog.entries)) setChangeLog(j.changeLog);
     }).catch(() => {});
     // 定期同期：45秒ごとに共有状態を取得（他スタッフの変更を自分の画面へ反映）
     const id = setInterval(() => {
@@ -221,6 +223,13 @@ export default function AdOpsConsole() {
     saveAlertOps({ ...alertOps, [key]: { ...cur, ...patch, at: new Date().toLocaleString("ja-JP"), by: (operator || "").trim() || "担当" } });
   };
   const clearAlertOp = (key) => { const n = { ...alertOps }; delete n[key]; saveAlertOps(n); };
+  // 履歴の記録の保存：保存の直前に共有の最新を読み直し、自分の1件だけを足す・消す（ほかの人の記録を上書きしない）
+  const saveChangeLog = (fn) => fetch("./api/state", { cache: "no-store" }).then((r) => (r.ok ? r.json() : Promise.reject(new Error("read")))).then((j) => {
+    const cur = (j && j.changeLog && Array.isArray(j.changeLog.entries)) ? j.changeLog : { entries: [] };
+    const next = { entries: fn(cur.entries) };
+    return fetch("./api/state/changeLog", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(next) })
+      .then((r) => r.json().catch(() => ({})).then((b) => { if (!r.ok) throw new Error(b.error || `HTTP ${r.status}`); setChangeLog(next); return true; }));
+  });
   const saveOperator = (v) => { setOperator(v); try { localStorage.setItem("adops_operator", v); } catch (e) {} };
   const saveTargets = (t) => {
     // 変更差分を履歴に記録（誰が・いつ・何を・変更前後の値）— CLAUDE.md §4
@@ -253,6 +262,8 @@ export default function AdOpsConsole() {
   const [keywords, setKeywords] = useState(null);
   const [breakdowns, setBreakdowns] = useState(null);
   const [creatives, setCreatives] = useState(null);
+  const [changeLog, setChangeLog] = useState({ entries: [] }); // 各社の「履歴」タブの記録（KV changeLog・2026-12-14）
+  const [gChanges, setGChanges] = useState(null); // Google広告の変更履歴（changes.json・読むだけ）
   const [assetPerf, setAssetPerf] = useState(null); // アセット別の成果（Google・assets.json）修正依頼#11・#15
   const [periodData, setPeriodData] = useState(null); // 過去13か月の日次（期間集計用・history.json）
   useEffect(() => {
@@ -289,6 +300,10 @@ export default function AdOpsConsole() {
     fetch("./creatives_weekly.json", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((j) => { if (j && j.byAccount) setCreatives(j); })
+      .catch(() => {});
+    fetch("./changes.json", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => { if (j && j.byAccount) setGChanges(j); })
       .catch(() => {});
     fetch("./assets.json", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
@@ -408,7 +423,7 @@ export default function AdOpsConsole() {
       const normSev = (s) => (s === "warn" ? "warning" : (s === "crit" ? "critical" : (s || "warning")));
       items = dataInfo.alerts.map((a) => ({
         client: a.client, media: a.media, kind: a.kind || "",
-        fact: a.fact || a.msg || "", severity: normSev(a.severity), action: a.approve || null,
+        fact: a.fact || a.msg || "", severity: normSev(a.severity), action: a.approve || null, note: a.note || null,
       }));
       A.forEach((c) => {
         if (c.status === "error") items.push({ client: c.client, media: c.media, kind: "接続エラー", fact: `トークン失効（最終同期 ${c.sync}）`, severity: "critical", action: "接続担当へ即連絡" });
@@ -753,6 +768,7 @@ export default function AdOpsConsole() {
                 <CTab id="mokuhyo" label="目標" />
                 <CTab id="account" label="アカウント管理" />
                 <CTab id="keiyaku" label="契約" />
+                <CTab id="rireki" label="履歴" />
               </div>
 
               {clientTab === "seika" && (() => {
@@ -864,6 +880,11 @@ export default function AdOpsConsole() {
                     })}
                   </div>
                 </>
+              )}
+
+              {/* 履歴：設定・変更・修正と理由の記録（手で書く）＋ Google広告の変更履歴（読むだけ） */}
+              {clientTab === "rireki" && (
+                <ChangeLogPanel key={cl.client} cl={cl} log={changeLog} gChanges={gChanges} operator={operator} onSave={saveChangeLog} />
               )}
 
               {/* 契約 */}
@@ -1439,6 +1460,7 @@ function TodayActions({ items, handled, ops, approvals, onClient, onAck, onSnooz
             {a.kind && <span style={{ fontSize: 11.5, fontWeight: 700, color: s.chipText, marginLeft: 4 }}>{a.kind}</span>}
           </div>
           <div style={{ fontSize: 12, color: "#475569", marginTop: 2 }}>{a.fact}</div>
+          {a.note && <div style={{ fontSize: 11.5, color: "#0e3a46", marginTop: 3, background: "#eef7f9", borderRadius: 6, padding: "3px 7px" }}>🗂 {a.note}</div>}
           {a.action && <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 2 }}><b style={{ color: "#0891b2" }}>対応 </b>{a.action}</div>}
           <div style={{ marginTop: 5 }}><Playbook kind={a.kind} /></div>
           {op.memo && editKey !== a.key && <div style={{ fontSize: 11.5, color: "#0e3a46", marginTop: 3, background: "#fff8e1", borderRadius: 6, padding: "3px 7px" }}>📝 {op.memo}</div>}
@@ -3220,5 +3242,131 @@ function DailyChart({ days, target }) {
       </svg>
       <div style={{ fontSize: 10, color: "#94a3b8", marginTop: 2 }}>左軸=費用（{fmtY(cMax)}）／右軸=CV（{vMax}）。棒の急な立ち上がり/途切れ・CV折れ線の急降下は要確認。</div>
     </div>
+  );
+}
+
+// ===== 履歴（2026-12-14 秋葉さん指示・修正依頼 #14）=====
+// 各社の設定・変更・修正と、その理由を残す。毎朝のアラート（scripts/changelog_rules.py）がこの記録を読み、
+//  ①停止・休業の期間は急変のアラートを出さない ②記録で説明がつくアラートに記録を添える
+//  ③効果確認を選んだ記録は、その日数のあとに前後の比較を出す ④Google広告の大きな変更で記録の無いものを知らせる
+// 決まりを変えるときは changelog_rules.py と _worker.js の checkChangeLog も合わせる。
+const CL_KIND_JP = { budget: "予算", bid: "入札", creative: "クリエイティブ", lp: "LP", tracking: "計測", pause: "停止・休業", other: "その他" };
+const CL_CHECK_DEFAULT = { budget: 7, bid: 7, creative: 14, lp: 14, tracking: 7, pause: 0, other: 0 };
+function ChangeLogPanel({ cl, log, gChanges, operator, onSave }) {
+  const today = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10); // 日本の日付
+  const chs = CH_ORDER.filter((t) => t !== "total" && cl.accts.some((a) => chOf(a.media) === t));
+  const [f, setF] = useState({ date: today, until: "", media: "all", kind: "budget", text: "", checkDays: 7 });
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  const [mf, setMf] = useState("all");
+  const [showG, setShowG] = useState(true);
+  const [bigOnly, setBigOnly] = useState(true);
+  const mine = ((log && log.entries) || []).filter((e) => e.client === cl.client);
+  const gRows = ((gChanges && gChanges.byAccount && gChanges.byAccount[`${cl.client}|google`]) || []);
+  const near = (d, media) => mine.some((e) => (e.media === "all" || e.media === media) && Math.abs((new Date(e.date) - new Date(d.slice(0, 10))) / 864e5) <= 3);
+  const rows = [
+    ...mine.filter((e) => mf === "all" || e.media === "all" || e.media === mf).map((e) => ({ t: "log", d: e.date, e })),
+    ...(showG && (mf === "all" || mf === "google") ? gRows.filter((r) => !bigOnly || r.big).map((r) => ({ t: "g", d: r.at, r })) : []),
+  ].sort((a, b) => (a.d < b.d ? 1 : a.d > b.d ? -1 : a.t === "log" ? -1 : 1));
+  const set = (k, v) => setF((x) => ({ ...x, [k]: v }));
+  const add = () => {
+    const text = f.text.trim();
+    if (!text) { setMsg({ ng: true, t: "内容を書いてください。" }); return; }
+    if (f.kind === "pause" && f.until && f.until < f.date) { setMsg({ ng: true, t: "終わりの日は、始めの日より後にしてください。" }); return; }
+    const e = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), client: cl.client, media: f.media, kind: f.kind,
+      date: f.date, text: text.slice(0, 1000), checkDays: Number(f.checkDays) || 0, by: ((operator || "").trim() || "担当").slice(0, 40), at: new Date().toISOString() };
+    if (f.kind === "pause" && f.until) e.until = f.until;
+    setBusy(true); setMsg(null);
+    onSave((entries) => [e, ...entries]).then(() => { setMsg({ t: "記録しました。" }); setF((x) => ({ ...x, text: "", until: "" })); })
+      .catch((er) => setMsg({ ng: true, t: `記録できませんでした（${er.message}）。もう一度お試しください。` })).finally(() => setBusy(false));
+  };
+  const del = (e) => {
+    if (!window.confirm(`この記録を消しますか？（元に戻せません）\n${e.date} ${CL_KIND_JP[e.kind]}「${e.text.slice(0, 40)}」`)) return;
+    setBusy(true); setMsg(null);
+    onSave((entries) => entries.filter((x) => x.id !== e.id)).then(() => setMsg({ t: "消しました。" }))
+      .catch((er) => setMsg({ ng: true, t: `消せませんでした（${er.message}）。` })).finally(() => setBusy(false));
+  };
+  const inp = { padding: "6px 9px", border: "1px solid #d7e0db", borderRadius: 8, fontSize: 12.5, background: "#fff" };
+  const lbl = { fontSize: 11, color: "#64748b", marginBottom: 3, fontWeight: 600 };
+  const pill = (bg, fg, t) => <span style={{ fontSize: 10.5, fontWeight: 700, padding: "1px 8px", borderRadius: 999, background: bg, color: fg, whiteSpace: "nowrap" }}>{t}</span>;
+  const chLabel = (m) => (m === "all" ? "全媒体" : CH_LABEL[m] || m);
+  return (
+    <>
+      <SectionTitle icon={<span style={{ fontSize: 15 }}>🗂</span>} title="履歴（設定・変更・修正と理由）"
+        note="変えたこと・変えた理由・休業などを残します。毎朝のアラートがこの記録を読みます：停止・休業の期間は急変を出さない／近い記録をアラートに添える／効果確認の日に前後を比べる／Google広告の大きな変更で記録が無いものを知らせる。" />
+      <Card>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(140px,1fr))", gap: 10 }}>
+          <div><div style={lbl}>日付</div><input type="date" value={f.date} max={today} onChange={(e) => set("date", e.target.value)} style={{ ...inp, width: "100%" }} /></div>
+          <div><div style={lbl}>媒体</div>
+            <select value={f.media} onChange={(e) => set("media", e.target.value)} style={{ ...inp, width: "100%" }}>
+              <option value="all">全媒体</option>{chs.map((c) => <option key={c} value={c}>{CH_LABEL[c]}</option>)}
+            </select></div>
+          <div><div style={lbl}>種類</div>
+            <select value={f.kind} onChange={(e) => setF((x) => ({ ...x, kind: e.target.value, checkDays: CL_CHECK_DEFAULT[e.target.value] }))} style={{ ...inp, width: "100%" }}>
+              {Object.entries(CL_KIND_JP).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </select></div>
+          {f.kind === "pause"
+            ? <div><div style={lbl}>終わりの日（空なら1日だけ）</div><input type="date" value={f.until} min={f.date} onChange={(e) => set("until", e.target.value)} style={{ ...inp, width: "100%" }} /></div>
+            : <div><div style={lbl}>効果確認のアラート</div>
+                <select value={f.checkDays} onChange={(e) => set("checkDays", Number(e.target.value))} style={{ ...inp, width: "100%" }}>
+                  <option value={0}>出さない</option><option value={7}>7日後</option><option value={14}>14日後</option><option value={30}>30日後</option>
+                </select></div>}
+        </div>
+        <div style={{ marginTop: 10 }}>
+          <div style={lbl}>内容と理由</div>
+          <textarea value={f.text} maxLength={1000} rows={2} onChange={(e) => set("text", e.target.value)}
+            placeholder={f.kind === "pause" ? "例：年末年始の休業のため全キャンペーン停止（1/5 再開予定）" : "例：CPAが目標内で推移しているため、日予算を ¥5,000 → ¥6,000 に増額"}
+            style={{ ...inp, width: "100%", boxSizing: "border-box", resize: "vertical", fontFamily: "inherit" }} />
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 8, flexWrap: "wrap" }}>
+          <button disabled={busy} onClick={add} style={{ padding: "7px 18px", borderRadius: 8, border: "none", background: busy ? "#94a3b8" : "#0891b2", color: "#fff", fontSize: 12.5, fontWeight: 700, cursor: busy ? "default" : "pointer" }}>記録する</button>
+          <span style={{ fontSize: 11.5, color: "#64748b" }}>記入者：{(operator || "").trim() || "担当"}（右上の名前の欄で変えられます）</span>
+          {msg && <span style={{ fontSize: 12, fontWeight: 700, color: msg.ng ? "#dc2626" : "#059669" }}>{msg.t}</span>}
+        </div>
+      </Card>
+
+      <div style={{ display: "flex", alignItems: "center", gap: 12, margin: "16px 0 8px", flexWrap: "wrap", fontSize: 12.5 }}>
+        <select value={mf} onChange={(e) => setMf(e.target.value)} style={inp}>
+          <option value="all">すべての媒体</option>{chs.map((c) => <option key={c} value={c}>{CH_LABEL[c]}</option>)}
+        </select>
+        {gChanges && cl.accts.some((a) => a.media === "google") && <>
+          <label style={{ display: "inline-flex", gap: 5, alignItems: "center", cursor: "pointer" }}><input type="checkbox" checked={showG} onChange={(e) => setShowG(e.target.checked)} />Google広告の変更履歴も並べる</label>
+          {showG && <label style={{ display: "inline-flex", gap: 5, alignItems: "center", cursor: "pointer" }}><input type="checkbox" checked={bigOnly} onChange={(e) => setBigOnly(e.target.checked)} />予算・入札・配信状態の変更だけ</label>}
+          <span style={{ fontSize: 11, color: "#94a3b8" }}>Google広告の変更履歴は直近30日（{gChanges.generated}取得・Google広告エディタからの変更は入りません）</span>
+        </>}
+      </div>
+      {rows.length === 0 ? <Empty text="記録はまだありません。上の欄から書けます。" /> : (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          {rows.slice(0, 300).map((x) => x.t === "log" ? (
+            <div key={"l" + x.e.id} style={{ display: "flex", gap: 10, alignItems: "flex-start", padding: "10px 12px", border: "1px solid #d9ecf1", borderRadius: 10, background: "#f7fbfc" }}>
+              <div style={{ minWidth: 92, fontSize: 12, fontWeight: 700, color: "#0e3a46" }}>{x.e.date}{x.e.until ? <div style={{ fontWeight: 600, color: "#64748b" }}>〜{x.e.until}</div> : null}</div>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                  {pill("#0891b2", "#fff", "記録")}{pill("#e0f2f7", "#0e3a46", chLabel(x.e.media))}{pill("#fff8e1", "#92400e", CL_KIND_JP[x.e.kind] || x.e.kind)}
+                  {x.e.checkDays ? pill("#ecfdf5", "#047857", `効果確認 ${x.e.checkDays}日後`) : null}
+                </div>
+                <div style={{ fontSize: 12.5, color: "#1f2937", marginTop: 4, whiteSpace: "pre-wrap" }}>{x.e.text}</div>
+                <div style={{ fontSize: 11, color: "#94a3b8", marginTop: 3 }}>{x.e.by || "担当"}{x.e.at ? ` ・ ${new Date(x.e.at).toLocaleString("ja-JP")}` : ""}</div>
+              </div>
+              <button disabled={busy} onClick={() => del(x.e)} style={{ fontSize: 11, padding: "2px 8px", borderRadius: 6, border: "1px solid #e5d5d5", background: "#fff", color: "#b91c1c", cursor: "pointer" }}>消す</button>
+            </div>
+          ) : (
+            <div key={"g" + x.r.at + x.r.fields + x.r.campaign + x.r.adGroup} style={{ display: "flex", gap: 10, alignItems: "flex-start", padding: "8px 12px", border: "1px solid #eef1f3", borderRadius: 10, background: "#fff" }}>
+              <div style={{ minWidth: 92, fontSize: 12, color: "#475569" }}>{x.r.at.slice(0, 10)}<div style={{ color: "#94a3b8" }}>{x.r.at.slice(11)}</div></div>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                  {pill("#eef2ff", "#3730a3", "Google広告")}{pill("#f1f5f9", "#334155", `${x.r.kind}の${x.r.op}`)}
+                  {x.r.big && !near(x.r.at, "google") ? pill("#fef3c7", "#b45309", "記録なし") : null}
+                  {x.r.detail ? <span style={{ fontSize: 12, fontWeight: 700, color: "#0e3a46" }}>{x.r.detail}</span> : null}
+                </div>
+                <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 3 }}>{[x.r.campaign, x.r.adGroup].filter(Boolean).join(" ／ ") || "（アカウント全体）"}</div>
+                <div style={{ fontSize: 11, color: "#94a3b8", marginTop: 2 }}>{x.r.user || "—"} ・ {x.r.via}{x.r.fields ? ` ・ ${x.r.fields.slice(0, 80)}` : ""}</div>
+              </div>
+            </div>
+          ))}
+          {rows.length > 300 && <div style={{ fontSize: 11.5, color: "#94a3b8" }}>新しい300件を表示しています（全{rows.length}件）。</div>}
+        </div>
+      )}
+    </>
   );
 }
