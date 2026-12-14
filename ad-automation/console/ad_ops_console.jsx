@@ -99,6 +99,11 @@ function platformUrl(media, acct, mcc, kind) {
 // トークンの残り日数・稼働本数は、測っている媒体だけ数字を出す（測っていないのに「残 null日」「0本」と出ていた・2026-12-14）
 // トークン：Meta だけ残り日数を測る（999＝無期限）。Google・Yahoo!・Microsoft は測っていないので「—」
 // 稼働本数：Google・Meta だけ数える。Yahoo!・Microsoft は数えていないので「—」
+// アラートが最初に出た日時（monitor.py の since・修正依頼 #22）："2026-12-14 08:35 JST" → "12/14 08:35"
+function sinceLabel(v) {
+  const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}:\d{2})/.exec(v || "");
+  return m ? `${Number(m[2])}/${Number(m[3])} ${m[4]}` : v;
+}
 function tokLabel(c) {
   if (c.tokenDays == null) return "—";
   return c.tokenDays >= 999 ? "無期限" : c.tokenDays === 0 ? "失効" : `残 ${c.tokenDays}日`;
@@ -423,7 +428,7 @@ export default function AdOpsConsole() {
       const normSev = (s) => (s === "warn" ? "warning" : (s === "crit" ? "critical" : (s || "warning")));
       items = dataInfo.alerts.map((a) => ({
         client: a.client, media: a.media, kind: a.kind || "",
-        fact: a.fact || a.msg || "", severity: normSev(a.severity), action: a.approve || null, note: a.note || null,
+        fact: a.fact || a.msg || "", severity: normSev(a.severity), action: a.approve || null, note: a.note || null, since: a.since || null,
       }));
       A.forEach((c) => {
         if (c.status === "error") items.push({ client: c.client, media: c.media, kind: "接続エラー", fact: `トークン失効（最終同期 ${c.sync}）`, severity: "critical", action: "接続担当へ即連絡" });
@@ -1458,6 +1463,7 @@ function TodayActions({ items, handled, ops, approvals, onClient, onAck, onSnooz
           <div style={{ fontSize: 13, fontWeight: 700, color: "#0e3a46" }}>
             {a.client}<MediaPill m={a.media} />
             {a.kind && <span style={{ fontSize: 11.5, fontWeight: 700, color: s.chipText, marginLeft: 4 }}>{a.kind}</span>}
+            {a.since && <span title="このアラートが最初に出た日時（毎朝の判定で続けて出ている間は変わらない）" style={{ fontSize: 10.5, fontWeight: 600, color: "#64748b", marginLeft: 8 }}>🕒 {sinceLabel(a.since)}から</span>}
           </div>
           <div style={{ fontSize: 12, color: "#475569", marginTop: 2 }}>{a.fact}</div>
           {a.note && <div style={{ fontSize: 11.5, color: "#0e3a46", marginTop: 3, background: "#eef7f9", borderRadius: 6, padding: "3px 7px" }}>🗂 {a.note}</div>}
@@ -2261,10 +2267,22 @@ function AssetPerformance({ byMonth, months, generated }) {
   const [m, setM] = useState(ms[0] || "");
   const [kind, setKind] = useState("all");
   const [sort, setSort] = useState("imp");
+  const [open, setOpen] = useState({}); // 修正依頼 #20：キャンペーン／広告グループごとに折りたたむ（最初は閉じる）
   const cur = byMonth[ms.includes(m) ? m : ms[0]];
   if (!cur) return null;
   const rows = (cur.assets || []).filter((a) => kind === "all" || assetKind(a) === kind)
     .slice().sort((x, y) => (y[sort] || 0) - (x[sort] || 0));
+  const groups = [];
+  const gIdx = {};
+  rows.forEach((a) => {
+    const k = `${a.campaign || "（キャンペーン不明）"} ／ ${a.adGroup || "（広告グループなし）"}`;
+    if (!(k in gIdx)) { gIdx[k] = groups.length; groups.push({ k, campaign: a.campaign || "（キャンペーン不明）", adGroup: a.adGroup || "", rows: [], imp: 0, clk: 0, cost: 0, cv: 0, ev: {} }); }
+    const g = groups[gIdx[k]];
+    g.rows.push(a); g.imp += a.imp || 0; g.clk += a.clk || 0; g.cost += a.cost || 0; g.cv += a.cv || 0;
+    Object.entries(a.ev || {}).forEach(([e, v]) => { g.ev[e] = (g.ev[e] || 0) + (v || 0); });
+  });
+  groups.sort((x, y) => (y[sort] || 0) - (x[sort] || 0));
+  const allOpen = groups.length > 0 && groups.every((g) => open[g.k]);
   const evs = (cur.events || []).slice(0, 6);
   const yen = (v) => "¥" + Math.round(v || 0).toLocaleString();
   const n = (v) => (v || 0).toLocaleString();
@@ -2282,6 +2300,8 @@ function AssetPerformance({ byMonth, months, generated }) {
         {ms.map((x) => <button key={x} onClick={() => setM(x)} style={pill(x === (ms.includes(m) ? m : ms[0]))}>{x.replace("-", "年")}月{x === ms[0] && ms.length > 1 ? "（昨日まで）" : ""}</button>)}
         <span style={{ width: 12 }} />
         {ASSET_KINDS.map(([k, label]) => <button key={k} onClick={() => setKind(k)} style={pill(kind === k)}>{label}</button>)}
+        <span style={{ width: 12 }} />
+        {groups.length > 0 && <button onClick={() => setOpen(allOpen ? {} : Object.fromEntries(groups.map((g) => [g.k, true])))} style={pill(false)}>{allOpen ? "すべて閉じる" : "すべて開く"}</button>}
       </div>
       {cur.eventsError && <div style={{ fontSize: 11.5, color: "#b45309", marginBottom: 6 }}>この口座はキーイベントごとの数値を取れませんでした（アセットの数値は出ています）。</div>}
       <div style={{ border: "1px solid #eaeeec", borderRadius: 12, overflowX: "auto" }}>
@@ -2291,7 +2311,18 @@ function AssetPerformance({ byMonth, months, generated }) {
           {evs.map((e) => <span key={e} title={e} style={{ textAlign: "right", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{e}</span>)}
         </div>
         {!rows.length && <div style={{ padding: "12px 14px", fontSize: 12, color: "#94a3b8" }}>この種類のアセットはありません。</div>}
-        {rows.map((a) => {
+        {groups.map((g) => [
+          <div key={"g-" + g.k} onClick={() => setOpen((o) => ({ ...o, [g.k]: !o[g.k] }))} style={{ display: "grid", gridTemplateColumns: tmpl, gap: 8, padding: "8px 12px", borderTop: "1px solid #e6ebe8", fontSize: 12, alignItems: "center", minWidth: 820 + evs.length * 80, background: "#f6fafb", cursor: "pointer", fontWeight: 700 }}>
+            <span style={{ color: "#0891b2", fontSize: 13 }}>{open[g.k] ? "▾" : "▸"}</span>
+            <span style={{ minWidth: 0 }}>
+              <span style={{ display: "block", color: "#0e3a46", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={g.k}>{g.campaign}</span>
+              <span style={{ display: "block", fontSize: 10.5, fontWeight: 600, color: "#64748b", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{g.adGroup ? `${g.adGroup} ・ ` : ""}アセット {g.rows.length}件</span>
+            </span>
+            {R(n(g.imp))}{R(n(g.clk))}{R(g.imp ? (g.clk / g.imp * 100).toFixed(1) + "%" : "—")}
+            {R(yen(g.cost))}{R(cvf(g.cv))}{R(g.cv ? yen(g.cost / g.cv) : "—")}
+            {evs.map((e) => <span key={e} style={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{cvf(g.ev[e])}</span>)}
+          </div>,
+          ...(open[g.k] ? g.rows : []).map((a) => {
           const thumb = a.img || (a.video ? `https://i.ytimg.com/vi/${a.video}/mqdefault.jpg` : "");
           const link = a.video ? `https://www.youtube.com/watch?v=${a.video}` : a.img || "";
           return (
@@ -2301,14 +2332,14 @@ function AssetPerformance({ byMonth, months, generated }) {
               <span style={{ minWidth: 0 }}>
                 <span style={{ display: "block", fontWeight: 600, color: "#0e3a46", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={a.text || a.title}>{a.text || a.title || `アセット #${a.id}`}</span>
                 <span style={{ display: "block", fontSize: 10.5, color: "#94a3b8", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
-                  title={`${a.campaign || ""} ／ ${a.adGroup || ""}`}>{a.field}{a.campaign ? `・${a.campaign}` : ""}{a.adGroup ? ` ／ ${a.adGroup}` : ""}</span>
+                  title={`${a.campaign || ""} ／ ${a.adGroup || ""}`}>{a.field}</span>
               </span>
               {R(n(a.imp))}{R(n(a.clk))}{R(a.imp ? (a.clk / a.imp * 100).toFixed(1) + "%" : "—")}
               {R(yen(a.cost))}{R(cvf(a.cv))}{R(a.cv ? yen(a.cost / a.cv) : "—")}
               {evs.map((e) => <span key={e} style={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{cvf((a.ev || {})[e])}</span>)}
             </div>
           );
-        })}
+        })])}
       </div>
       {(cur.events || []).length > evs.length && <div style={{ fontSize: 10.5, color: "#94a3b8", marginTop: 4 }}>キーイベントは CV の多い6種類まで表示（全{cur.events.length}種類）。</div>}
     </div>

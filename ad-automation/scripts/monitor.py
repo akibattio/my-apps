@@ -361,6 +361,18 @@ def snooze_filter(alerts: list, ops: dict | None, now=None) -> tuple[list, int]:
     return out, held
 
 
+def stamp_since(alerts: list, seen: dict, now_label: str) -> tuple[list, dict]:
+    """各アラートに since（最初に出た日時）を付ける。(付けたアラート, 次に残す一覧)。鍵は 社|媒体|種類（止めるときと同じ）"""
+    nxt, out = {}, []
+    for x in alerts:
+        k = f"{x.get('client')}|{x.get('media')}|{x.get('kind')}"
+        v = seen.get(k)
+        since = v if isinstance(v, str) and len(v) <= 40 else now_label
+        nxt[k] = since
+        out.append(dict(x, since=since))
+    return out, nxt
+
+
 def main():
     send = "--send" in sys.argv
     load_env()
@@ -489,6 +501,17 @@ def main():
     send_alerts, held_n = snooze_filter(alerts, ops if isinstance(ops, dict) else None)
 
     generated = datetime.now(JST).strftime("%Y-%m-%d %H:%M JST")
+    # 修正依頼 #22：アラートが最初に出た日時を残す（KV alertSeen）。今日出ていないアラートの分は消す（消えてまた出たら、その時を最初とする）
+    seen_prev, seen_ok = None, False
+    try:
+        seen_prev = _ma.kv_get_json("alertSeen") if _ma else None
+    except Exception as e:
+        print("アラートの最初に出た日時を読めず:", err(e))
+    alerts, seen_next = stamp_since(alerts, seen_prev if isinstance(seen_prev, dict) else {}, generated)
+    if _ma:
+        seen_ok = _ma.kv_put_json("alertSeen", seen_next)
+    print(f"[monitor] 最初に出た日時: 前回から続くアラート {sum(1 for x in alerts if x['since'] != generated)}件"
+          f"・保存 {'OK' if seen_ok else 'できず（次回は今回の時刻から数え直す）'}")
     msg = build_message(send_alerts, data.get("period", "直近30日"), generated, n_proposals=len(data.get("proposals") or []))
 
     # 1) ログ
@@ -499,7 +522,8 @@ def main():
     # 2) console/data.json の alerts に反映（重要度順・表示用）
     data["alerts"] = sorted(
         [{"client": x["client"], "media": x["media"], "severity": x["severity"],
-          "kind": x["kind"], "fact": x["fact"], "approve": x["approve"], **({"note": x["note"]} if x.get("note") else {})}
+          "kind": x["kind"], "fact": x["fact"], "approve": x["approve"], "since": x.get("since") or generated,
+          **({"note": x["note"]} if x.get("note") else {})}
          for x in alerts],
         key=lambda y: SEV_ORDER[y["severity"]])
     data["alertsGeneratedAt"] = generated

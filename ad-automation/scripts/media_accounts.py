@@ -84,6 +84,31 @@ def kv_get_json(key: str):
     return None
 
 
+def kv_put_json(key: str, value) -> bool:
+    """共有の保存場所（KV adops-state）の1区画に JSON を書く。書けたら True。
+    いま使うのは monitor.py の alertSeen（アラートが最初に出た日時・修正依頼 #22）だけ。画面の保存の区画は書かない。"""
+    if key in ("targets", "targetsHistory", "alertOps", "approvals", "budgets", "mediaAccounts", "changeLog"):
+        print(f"  （{key} は画面の保存の区画なので、ここからは書かない）")
+        return False
+    try:
+        node_bin = str(Path(NPX).parent)
+        env = {"PATH": node_bin + ":/usr/bin:/bin", "HOME": os.environ.get("HOME", str(PROJ))}
+        for k in ("CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "npm_config_cache", "XDG_CONFIG_HOME"):
+            if os.environ.get(k):
+                env[k] = os.environ[k]
+        r = subprocess.run([NPX, "-y", f"wrangler@{WRANGLER_VERSION}", "kv", "key", "put", key,
+                            json.dumps(value, ensure_ascii=False, separators=(",", ":")),
+                            "--namespace-id", KV_NAMESPACE_ID, "--remote"],
+                           cwd=PROJ, capture_output=True, text=True, timeout=120, env=env)
+        if r.returncode == 0:
+            return True
+        print(f"  （共有の保存場所の {key} に書けず）終了コード {r.returncode}")
+        detail("   ", (r.stderr or r.stdout).strip()[:120])
+    except Exception as e:
+        print(f"  （共有の保存場所の {key} に書けず）", err(e))
+    return False
+
+
 def _kv_entries() -> list:
     """KV の mediaAccounts.list。wrangler が ad-automation/.env の CLOUDFLARE_API_TOKEN/ACCOUNT_ID で読む。"""
     global _kv_cache
