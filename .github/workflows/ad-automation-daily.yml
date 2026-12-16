@@ -117,6 +117,8 @@ jobs:
           python3 scripts/fetch_asset_performance.py || true
           # Google広告の変更履歴（直近30日・読むだけ）→ console/changes.json。履歴タブと「記録の無い変更」のアラートに使う
           python3 scripts/fetch_change_events.py || true
+          # ミス・停止の見張り（Google：配信できない設定・広告の不承認・配信終了日・検索語句の変化）→ data/miss_checks.json（修正依頼 #19・#9）
+          python3 scripts/fetch_miss_checks.py || true
           # 月次時系列(最大14ヶ月・前年同月比/長期トレンド用)→ console/monthly.json
           python3 scripts/fetch_monthly_series.py || true
           # 月次キーワード別(直近4ヶ月・レポートタブのキーワード分析用)→ console/keywords.json

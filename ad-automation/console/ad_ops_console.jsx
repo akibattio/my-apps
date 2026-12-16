@@ -428,7 +428,7 @@ export default function AdOpsConsole() {
       const normSev = (s) => (s === "warn" ? "warning" : (s === "crit" ? "critical" : (s || "warning")));
       items = dataInfo.alerts.map((a) => ({
         client: a.client, media: a.media, kind: a.kind || "",
-        fact: a.fact || a.msg || "", severity: normSev(a.severity), action: a.approve || null, note: a.note || null, since: a.since || null,
+        fact: a.fact || a.msg || "", severity: normSev(a.severity), action: a.approve || null, note: a.note || null, since: a.since || null, group: a.group || null,
       }));
       A.forEach((c) => {
         if (c.status === "error") items.push({ client: c.client, media: c.media, kind: "接続エラー", fact: `トークン失効（最終同期 ${c.sync}）`, severity: "critical", action: "接続担当へ即連絡" });
@@ -443,9 +443,12 @@ export default function AdOpsConsole() {
         const acc = A.find((c) => c.client === a.client && c.media === a.media);
         return { ...a, key: `${a.client}|${a.media}|${a.kind}`, url: platformUrl(a.media, acc && acc.acct, mcc, a.kind) };
       })
-      .filter((a) => a.severity !== "warning")  // 注意レベルは今日の要対応に出さない（要対応=critical・提案=info のみ）
+      // ミス・停止（修正依頼 #19）：monitor.py の miss_rules.py が group を付ける。こちらで足す接続の問題もミス・停止
+      .map((a) => ({ ...a, group: a.group || (/接続|トークン/.test(a.kind) ? "miss" : "perf") }))
+      // 数値の変化の注意は今日の要対応に出さない（要対応=critical・提案=info のみ）。ミス・停止は注意も出す
+      .filter((a) => a.severity !== "warning" || a.group === "miss")
       .filter((a) => media === "all" || mediaFamily(a.media) === media)
-      .sort((x, y) => (SEVRANK[x.severity] ?? 3) - (SEVRANK[y.severity] ?? 3));
+      .sort((x, y) => (x.group === "miss" ? 0 : 1) - (y.group === "miss" ? 0 : 1) || (SEVRANK[x.severity] ?? 3) - (SEVRANK[y.severity] ?? 3));
   }, [dataInfo, A, media, alerts]);
   // 対応管理で「確認済み/様子見(期限内)」は主リストから外す
   const alertActive = serverAlerts.filter((a) => {
@@ -1520,7 +1523,17 @@ function TodayActions({ items, handled, ops, approvals, onClient, onAck, onSnooz
         </div>
       </div>
       {items.length ? (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(360px,1fr))", gap: 10 }}>{items.map(renderRow)}</div>
+        <>
+          {[["miss", "ミス・停止（先に確認）", "#b91c1c"], ["perf", "数値の変化（分析は Report GLASS）", "#0e7490"]].map(([g, label, col]) => {
+            const gi = items.filter((a) => (a.group === "miss" ? "miss" : "perf") === g);
+            return gi.length ? (
+              <div key={g} style={{ marginTop: 6, marginBottom: 6 }}>
+                <div style={{ fontSize: 12, fontWeight: 700, color: col, margin: "4px 0 6px" }}>{label} {gi.length}件</div>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(360px,1fr))", gap: 10 }}>{gi.map(renderRow)}</div>
+              </div>
+            ) : null;
+          })}
+        </>
       ) : (
         <div style={{ fontSize: 12.5, color: "#64748b", padding: "4px 2px" }}>未対応はありません（対応済み・様子見 {nh}件）。</div>
       )}

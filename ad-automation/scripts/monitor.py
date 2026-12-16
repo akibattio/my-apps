@@ -27,6 +27,7 @@ from email.mime.text import MIMEText
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from adops_log import detail, err  # noqa: E402  記録に取引先の情報を出さない（adops_log.py）
+import miss_rules as _mr  # noqa: E402  ミス・停止の見張り（#19）と CV ペース・配信終了日・検索語句（#9）
 
 JST = timezone(timedelta(hours=9))
 PROJ = Path(__file__).resolve().parent.parent
@@ -215,8 +216,9 @@ MEDIA_JP = {"google": "Google", "meta": "Meta",
 
 
 def build_message(alerts: list[dict], period: str, generated: str, n_proposals: int = 0) -> str:
-    # 注意(warn)は出さない（要対応=critical・提案=info のみ。コンソール表示と統一）
-    alerts = [x for x in alerts if x["severity"] != "warn"]
+    # 数値の変化の注意(warn)は出さない（要対応=critical・提案=info のみ。コンソール表示と統一）。
+    # ミス・停止（#19）は注意も出す（予算で制限・配信終了日など、見落とすと止まる物）。ミス・停止を先に並べる
+    alerts = [x for x in alerts if x["severity"] != "warn" or _mr.group_of(x["kind"]) == "miss"]
     crit = [x for x in alerts if x["severity"] == "critical"]
     info = [x for x in alerts if x["severity"] == "info"]
     # 承認待ちの提案リマインド（滞留の抜け漏れ防止＝運用の制度化）
@@ -225,31 +227,39 @@ def build_message(alerts: list[dict], period: str, generated: str, n_proposals: 
     if not alerts:
         return head + "\n\n✅ 要対応なし（全アカウント基準内）" + prop_line
 
-    # クライアントごとにまとめる。クライアントは「最悪重要度→件数」で並べる
-    by_client = {}
-    for x in alerts:
-        by_client.setdefault(x["client"], []).append(x)
-
     def worst(items):
         return min(SEV_ORDER.get(i["severity"], 3) for i in items)
 
-    blocks = []
-    for client in sorted(by_client, key=lambda c: (worst(by_client[c]), -len(by_client[c]))):
-        items = sorted(by_client[client], key=lambda y: SEV_ORDER.get(y["severity"], 3))
-        lines = [f"■ {client}"]
-        for x in items:
-            icon = "🔴" if x["severity"] == "critical" else "🟢"
-            media = MEDIA_JP.get(x["media"], x["media"])
-            lines.append(f"　{icon} {x['kind']}（{media}）")
-            lines.append(f"　　{x['fact']}")
-            if x.get("note"):
-                lines.append(f"　　📝 {x['note']}")
-            if x.get("approve"):
-                lines.append(f"　　→ 対応: {x['approve']}")
-        blocks.append("\n".join(lines))
+    def blocks_of(items_all):
+        # クライアントごとにまとめる。クライアントは「最悪重要度→件数」で並べる
+        by_client = {}
+        for x in items_all:
+            by_client.setdefault(x["client"], []).append(x)
+        blocks = []
+        for client in sorted(by_client, key=lambda c: (worst(by_client[c]), -len(by_client[c]))):
+            items = sorted(by_client[client], key=lambda y: SEV_ORDER.get(y["severity"], 3))
+            lines = [f"■ {client}"]
+            for x in items:
+                icon = "🔴" if x["severity"] == "critical" else "🟡" if x["severity"] == "warn" else "🟢"
+                media = MEDIA_JP.get(x["media"], x["media"])
+                lines.append(f"　{icon} {x['kind']}（{media}）")
+                lines.append(f"　　{x['fact']}")
+                if x.get("note"):
+                    lines.append(f"　　📝 {x['note']}")
+                if x.get("approve"):
+                    lines.append(f"　　→ 対応: {x['approve']}")
+            blocks.append("\n".join(lines))
+        return blocks
 
+    miss = [x for x in alerts if _mr.group_of(x["kind"]) == "miss"]
+    perf = [x for x in alerts if _mr.group_of(x["kind"]) != "miss"]
+    parts = []
+    if miss:
+        parts.append(f"━━ ミス・停止（先に確認）{len(miss)}件 ━━\n\n" + "\n\n".join(blocks_of(miss)))
+    if perf:
+        parts.append(f"━━ 数値の変化 {len(perf)}件 ━━\n\n" + "\n\n".join(blocks_of(perf)))
     return (f"{head}\n要対応 {len(crit)} ・ 提案 {len(info)}{prop_line}\n\n"
-            + "\n\n".join(blocks)
+            + "\n\n".join(parts)
             + "\n\n※すべて下書き（未適用）。適用は承認後のみ。")
 
 
@@ -455,6 +465,7 @@ def main():
                 cad = bench_cad.get(name) or ("weekly" if active_days >= 21 else "daily")
                 cadence_map[name] = cad
                 alerts += daily_checks(acct, tdy, cad)
+                alerts += _mr.cv_pace_alerts(acct, tdy)  # #9 CVペース低下・計測切れの疑い
         except Exception as e:
             print("daily.json 判定失敗:", err(e))
 
@@ -471,6 +482,18 @@ def main():
 
     # C：小さい・止まっている・始めたばかりの口座のアラートは、画面にも通知にも出さない
     alerts, quiet_n = quiet_filter(alerts, data, tdy)
+    # #19 ミス・停止の見張り（Google）。止まっている口座こそ見たいので、C の決まりの後に足す
+    miss_n = 0
+    mc_path = PROJ / "data" / "miss_checks.json"
+    if mc_path.exists():
+        try:
+            mc = json.loads(mc_path.read_text(encoding="utf-8"))
+            for key, rec in (mc.get("byAccount") or {}).items():
+                got = _mr.google_alerts(key.split("|")[0], rec or {}, tdy)
+                miss_n += len(got)
+                alerts += got
+        except Exception as e:
+            print("miss_checks.json 判定失敗:", err(e))
     # 各社の「履歴」タブの記録で出し分ける（changelog_rules.py：停止・休業／記録を添える／効果確認／記録の無い変更）
     ops, log_n, paused_n, extra = None, 0, 0, []
     try:
@@ -523,9 +546,10 @@ def main():
     data["alerts"] = sorted(
         [{"client": x["client"], "media": x["media"], "severity": x["severity"],
           "kind": x["kind"], "fact": x["fact"], "approve": x["approve"], "since": x.get("since") or generated,
+          "group": _mr.group_of(x["kind"]),
           **({"note": x["note"]} if x.get("note") else {})}
          for x in alerts],
-        key=lambda y: SEV_ORDER[y["severity"]])
+        key=lambda y: (0 if y["group"] == "miss" else 1, SEV_ORDER[y["severity"]]))
     data["alertsGeneratedAt"] = generated
     data_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
@@ -536,6 +560,7 @@ def main():
     crit = sum(1 for x in alerts if x["severity"] == "critical")
     print(f"[monitor] アラート{len(alerts)}件（うち重大 {crit}）・小さい/停止/開始直後の口座で出さない {quiet_n}件"
           f"・運用者が止めて通知しない {held_n}件 / 通知: {result}")
+    print(f"[monitor] ミス・停止の見張り（Google）{miss_n}件・ミス・停止のまとまり 計{sum(1 for x in alerts if _mr.group_of(x['kind']) == 'miss')}件")
     print(f"[monitor] 履歴の記録{log_n}件・停止/休業で出さない{paused_n}件・効果確認と記録の無い変更 {len(extra)}件")
 
 
