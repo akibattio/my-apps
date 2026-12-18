@@ -5,6 +5,7 @@ import { after } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { ensureOwner } from "@/lib/auth";
 import { validateImageFile } from "@/lib/upload";
+import { VEHICLE_IMAGES_BUCKET } from "@/lib/vehicleImages";
 import { rateLimitDb } from "@/lib/ratelimit";
 import { getLang } from "@/lib/lang";
 import { tr, fill } from "@/lib/i18n";
@@ -12,7 +13,7 @@ import { normalizeVin, isValidVin } from "@/app/listings/vin";
 import { findOrCreateVehicle, assignOwnerOrClaim } from "@/lib/vehicles";
 import { notifyGarageClaim } from "@/lib/notify";
 
-const BUCKET = "vehicle-images";
+const BUCKET = VEHICLE_IMAGES_BUCKET;
 const MAX_PHOTOS = 10; // RegisterForm と同じ値
 
 export type RegisterState = { error?: string };
@@ -104,12 +105,12 @@ export async function registerVehicle(
       console.error("[register] image upload failed:", upErr);
       continue;
     }
-    const { data: pub } = supabase.storage.from(BUCKET).getPublicUrl(path);
+    // 置き場所は非公開。URL ではなく場所（path）を入れ、見せるときに期限つき URL を作る
     await supabase.from("images").insert({
       vehicle_id: vehicle.id,
       owner_id: owner.ownerId,
       history_id: history?.id ?? null,
-      image_url: pub.publicUrl,
+      image_url: path,
       image_type: i === 0 ? "EXTERIOR" : null,
     });
   }

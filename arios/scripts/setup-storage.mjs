@@ -18,7 +18,7 @@ const supabase = createClient(url, serviceRoleKey, {
 const BUCKETS = [
   {
     name: "vehicle-images",
-    public: true,
+    public: false, // 非公開。画面では期限つきの URL で見せる（lib/vehicleImages.ts）
     fileSizeLimit: "15MB",
     allowedMimeTypes: ["image/jpeg", "image/png", "image/webp", "image/heic"],
   },
@@ -45,7 +45,14 @@ const existingNames = new Set(existing.map((b) => b.name));
 
 for (const b of BUCKETS) {
   if (existingNames.has(b.name)) {
-    console.log(`バケット "${b.name}" は既に存在します。OK。`);
+    const cur = existing.find((x) => x.name === b.name);
+    if (cur && Boolean(cur.public) !== b.public) {
+      // 既にあるバケットの公開・非公開は、このスクリプトでは変えない（本番の設定を黙って変えないため）。
+      // Supabase の画面（Storage → バケットの Edit）で切り替える。
+      console.warn(`バケット "${b.name}" は既にありますが、${cur.public ? "公開" : "非公開"}になっています（あるべき形: ${b.public ? "公開" : "非公開"}）。画面で切り替えてください。`);
+    } else {
+      console.log(`バケット "${b.name}" は既に存在します。OK。`);
+    }
     continue;
   }
   const { error } = await supabase.storage.createBucket(b.name, {

@@ -4,12 +4,13 @@ import { redirect } from "next/navigation";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { ensureOwner } from "@/lib/auth";
 import { validateImageFile } from "@/lib/upload";
+import { VEHICLE_IMAGES_BUCKET } from "@/lib/vehicleImages";
 import { getLang } from "@/lib/lang";
 import { tr, fill } from "@/lib/i18n";
 import { parseLinks } from "@/lib/garage";
 import { rateLimitDb } from "@/lib/ratelimit";
 
-const BUCKET = "vehicle-images";
+const BUCKET = VEHICLE_IMAGES_BUCKET;
 const MAX_PHOTOS = 10; // AddHistoryForm と同じ値
 const TYPES = ["PURCHASE", "MAINTENANCE", "REPAIR", "EVENT", "TRAVEL", "OTHER"];
 const isDate = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s);
@@ -103,12 +104,12 @@ export async function addHistory(_prev: AddHistoryState, formData: FormData): Pr
     const path = `vehicles/${vehicleId}/history/${Date.now()}-${i}.${v.ext}`;
     const { error: upErr } = await admin.storage.from(BUCKET).upload(path, photos[i], { contentType: v.contentType });
     if (upErr) continue;
-    const { data: pub } = admin.storage.from(BUCKET).getPublicUrl(path);
+    // 置き場所は非公開。URL ではなく場所（path）を入れ、見せるときに期限つき URL を作る
     await admin.from("images").insert({
       vehicle_id: vehicleId,
       owner_id: owner.ownerId,
       history_id: history.id,
-      image_url: pub.publicUrl,
+      image_url: path,
     });
   }
 

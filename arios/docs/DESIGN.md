@@ -133,7 +133,7 @@ canon対応: Phase 1
 → Vehicle と最初のHistory(=登録)を作成 → `/thank-you` → 公開Timeline `/passport/[id]`
 完了条件: スマホだけで1台登録でき、その車のTimelineが永久に残る → 達成・動作確認済み
 実装メモ:
-  - ログイン不要。写真はSupabase Storage(`vehicle-images` 公開バケット)へ。
+  - ログイン不要。写真はSupabase Storage(`vehicle-images` 非公開バケット)へ。images.image_url には置き場所の中の場所を入れ、画面では期限つきURLで見せる。
   - 書き込みはサーバーの service_role で実行（認証・RLSポリシーは Step 2 で追加）。
   - 主要ファイル: `app/register/`（page/RegisterForm/actions）、`app/thank-you/`、
     `app/passport/[vehicleId]/`、`scripts/setup-storage.mjs`。

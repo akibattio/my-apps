@@ -44,7 +44,7 @@ Vehicle is permanent. Owner changes. History grows. Trust accumulates.
   - `/api/health` が 200（アプリ→Supabase 疎通OK）。Step 0（土台）完了。
   - APIキーは新方式（publishable=anon / secret=service_role）を使用。
   - DB接続は直接接続（db.<ref>.supabase.co:5432 / IPv6）を使用。
-- [x] Phase 1: Storage（`vehicle-images` 公開バケット。`scripts/setup-storage.mjs`）
+- [x] Phase 1: Storage（`vehicle-images` 非公開バケット・期限つきURLで表示。`scripts/setup-storage.mjs`）
 - [x] Step 1 公開登録（2026-07-03）: `/register`（写真最大10枚+手入力）→ Vehicle/History作成
   → `/thank-you` → 公開Timeline `/passport/[id]`。ログイン不要・動作確認済み。
 - [x] Phase 1: Auth（Supabase Auth・メールOTP）。middleware / `/login` / `/auth/callback`。

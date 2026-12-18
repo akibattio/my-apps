@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { computeTrust } from "@/lib/trust";
+import { withSignedImageUrls } from "@/lib/vehicleImages";
 import { getLang } from "@/lib/lang";
 import { tr } from "@/lib/i18n";
 import { pageTitle } from "@/lib/meta";
@@ -57,12 +58,14 @@ export default async function PassportPage({ params }: { params: Promise<{ vehic
   const timeline = histories ?? [];
   // 非公開の記録に付いた写真は出さない
   const publicHistoryIds = new Set(timeline.map((h) => h.id));
-  const photos = (images ?? []).filter((img) => !img.history_id || publicHistoryIds.has(img.history_id));
+  const visible = (images ?? []).filter((img) => !img.history_id || publicHistoryIds.has(img.history_id));
+  // 置き場所は非公開。公開してよい写真だけ、期限つき URL に替えて出す
+  const photos = await withSignedImageUrls(visible);
 
   // 証拠の量の目安（どれも持ち主の登録で、運営の確認ではない）
   const trust = computeTrust(
     {
-      photoCount: photos.length,
+      photoCount: visible.length,
       documentCount: documentCount ?? 0,
       hasVin: Boolean(vehicle.vin && String(vehicle.vin).trim()),
       historyCount: timeline.length,

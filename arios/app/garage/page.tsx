@@ -7,6 +7,7 @@ import { getLang } from "@/lib/lang";
 import { tr, fill } from "@/lib/i18n";
 import { pageTitle } from "@/lib/meta";
 import { throwIfDbError } from "@/lib/db";
+import { signVehicleImageUrls } from "@/lib/vehicleImages";
 import { nextDueByVehicle, todayIso, carName } from "@/lib/garage";
 import LangToggle from "../LangToggle";
 
@@ -51,9 +52,17 @@ export default async function GaragePage({
         .in("vehicle_id", ids)
         .not("next_due_date", "is", null),
     ]);
+    // 車ごとの最初の1枚だけを、期限つき URL に替える（置き場所は非公開）
+    const firsts = new Map<string, string>();
     for (const img of imgs ?? []) {
-      if (!thumbs.has(img.vehicle_id)) thumbs.set(img.vehicle_id, img.image_url);
+      if (!firsts.has(img.vehicle_id)) firsts.set(img.vehicle_id, img.image_url);
     }
+    const firstIds = Array.from(firsts.keys());
+    const signed = await signVehicleImageUrls(firstIds.map((vid) => firsts.get(vid)));
+    firstIds.forEach((vid, i) => {
+      const s = signed[i];
+      if (s) thumbs.set(vid, s);
+    });
     due = nextDueByVehicle(dueRows ?? []);
   }
 

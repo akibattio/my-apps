@@ -6,6 +6,7 @@ import { getLang } from "@/lib/lang";
 import { tr, fill } from "@/lib/i18n";
 import { pageTitle } from "@/lib/meta";
 import { throwIfDbError } from "@/lib/db";
+import { withSignedImageUrls } from "@/lib/vehicleImages";
 import { carName, linkLabel, todayIso } from "@/lib/garage";
 import LangToggle from "../../LangToggle";
 import { setVehiclePublic, setHistoryVisibility } from "./actions";
@@ -65,7 +66,8 @@ export default async function GarageVehiclePage({ params }: { params: Promise<{ 
   throwIfDbError(hErr, "garage/[id]");
 
   const timeline = (histories ?? []) as History[];
-  const photos = images ?? [];
+  // 置き場所は非公開。見てよい行（RLS で絞られた自分の車の写真）だけ、期限つき URL に替える
+  const photos = await withSignedImageUrls(images ?? []);
   const photosByHistory = new Map<string, string[]>();
   for (const img of photos) {
     if (!img.history_id) continue;
