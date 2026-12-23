@@ -387,8 +387,10 @@ export default function AdOpsConsole() {
   const undecide = (key) => { const n = { ...approvals }; delete n[key]; setApprovals(n); try { localStorage.setItem("adops_approvals", JSON.stringify(n)); } catch (e) {} putState("approvals", n); };
   // アラート（今日の要対応）への承認/却下。提案と同じ approvals ストア（KV共有・承認ログ）に記録。キーは alert: 接頭辞で衝突回避。
   const decideAlert = (a, decision) => {
-    let reason = "";
-    if (decision === "rejected") { reason = (window.prompt("却下の理由（記録されます）", "") || "").trim(); }
+    // 修正依頼 #23：アラートは「対応した（何をしたか・任意）」「対応不要（理由）」。キャンセルなら記録しない
+    const r = window.prompt(decision === "rejected" ? "対応不要の理由（記録されます）" : "何をしたか（任意・記録されます）", "");
+    if (r === null) return;
+    const reason = r.trim();
     const key = "alert:" + a.key;
     const next = { ...approvals, [key]: { decision, reason, by: (operator || "").trim() || "担当", at: new Date().toLocaleString("ja-JP"), client: a.client, media: a.media, kind: a.kind, next: a.action || "対応方針", source: "alert" } };
     setApprovals(next);
@@ -535,7 +537,7 @@ export default function AdOpsConsole() {
         </nav>
         <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 15, fontSize: 12.5, flexShrink: 0 }}>
           <span style={{ color: "#a9d4de" }}>{dataInfo ? `${dataInfo.period || ""}` : "サンプルデータ"}</span>
-          <span style={{ display: "flex", alignItems: "center", gap: 5, color: "#f59e0b" }}><Bell size={15} /><b style={{ fontSize: 14 }}>{pending.length}</b><span style={{ color: "#a9d4de" }}>承認待ち</span></span>
+          <span style={{ display: "flex", alignItems: "center", gap: 5, color: "#f59e0b" }}><Bell size={15} /><b style={{ fontSize: 14 }}>{pending.length}</b><span style={{ color: "#a9d4de" }}>改善の提案</span></span>
           <span style={{ display: "flex", alignItems: "center", gap: 5, color: connIssues ? "#f4a3a3" : "#a9d4de" }}><Cable size={15} /><b style={{ fontSize: 14 }}>{connIssues}</b><span style={{ color: "#a9d4de" }}>接続要確認</span></span>
           <span style={{ display: "flex", alignItems: "center", gap: 5, color: "#a9d4de" }}><ShieldCheck size={14} /> 承認ゲート ON</span>
         </div>
@@ -600,7 +602,34 @@ export default function AdOpsConsole() {
               onClear={clearAlertOp}
               onDecide={decideAlert}
               onUndo={(a) => undecide("alert:" + a.key)}
-              generatedAt={dataInfo && dataInfo.alertsGeneratedAt} />
+              generatedAt={dataInfo && dataInfo.alertsGeneratedAt}
+              /* 修正依頼 #24：承認キュー（AIの改善の提案）を今日の要対応にまとめる */
+              proposals={pending}
+              renderProposal={(p) => <ProposalCard key={p.id} p={p} decide={decide} onClient={goClient} url={propUrl(p)} />}
+              log={approvalLog.length > 0 ? (
+              <div style={{ marginTop: 14 }}>
+                <button onClick={() => setShowLog((v) => !v)} style={{ border: "none", background: "none", cursor: "pointer", fontSize: 12.5, fontWeight: 700, color: "#64748b", padding: 0 }}>
+                  <Clock size={13} style={{ verticalAlign: "-2px", marginRight: 4 }} />押した記録（承認・却下・対応した・対応不要） {approvalLog.length}件 {showLog ? "▲" : "▼"}
+                </button>
+                {showLog && (
+                  <div style={{ background: "#fff", border: "1px solid #eaeeec", borderRadius: 12, boxShadow: "0 1px 2px rgba(16,42,31,.04)", overflow: "hidden", marginTop: 8 }}>
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 0.7fr 0.9fr 1.4fr 0.8fr 0.5fr", padding: "8px 12px", background: TH_BG, fontSize: 11, fontWeight: 700, color: TH_FG }}>
+                      <span>クライアント</span><span>媒体</span><span>提案・アラート</span><span>判断・理由</span><span>担当・日時</span><span></span>
+                    </div>
+                    {approvalLog.map((l, i) => (
+                      <div key={l.key} style={{ display: "grid", gridTemplateColumns: "1fr 0.7fr 0.9fr 1.4fr 0.8fr 0.5fr", alignItems: "center", padding: "8px 12px", fontSize: 12, borderTop: i ? "1px solid #f1f5f4" : "none" }}>
+                        <span style={{ fontWeight: 600 }}>{l.client}</span>
+                        <span><MediaPill m={l.media} /></span>
+                        <span style={{ color: "#475569" }}>{l.kind}</span>
+                        <span style={{ color: l.decision === "approved" ? "#0891b2" : "#dc2626", fontWeight: 700 }}>{l.source === "alert" ? (l.decision === "approved" ? "対応した" : "対応不要") : (l.decision === "approved" ? "承認（進める）" : "却下（見送る）")}{l.reason ? <span style={{ color: "#94a3b8", fontWeight: 400 }}>・{l.reason}</span> : null}</span>
+                        <span style={{ color: "#94a3b8", fontSize: 11 }}>{l.by}・{l.at}</span>
+                        <span><button onClick={() => undecide(l.key)} style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 6, border: "1px solid #d7e0db", background: "#fff", cursor: "pointer", color: "#475569" }}>戻す</button></span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : null} />
 
             {/* 上部：全体集計(クリックで詳細ページ)・アラート・健全性 */}
             {(() => {
@@ -639,45 +668,13 @@ export default function AdOpsConsole() {
                     <div style={{ fontSize: 12, color: "#64748b", marginBottom: 6 }}>対応状況</div>
                     <div style={{ fontSize: 22, fontWeight: 700, color: pendingTotal ? "#dc2626" : "#0891b2" }}>未対応 {pendingTotal}件</div>
                     <div style={{ fontSize: 11, marginTop: 4, color: "#94a3b8", lineHeight: 1.5 }}>
-                      承認待ち提案 {pending.length}・要対応 {crit}<br />対応済 {doneN}（承認{approvedN}・却下{rejectedN}）{operators.length ? ` ・ 対応者${operators.length}名` : ""}
+                      改善の提案 {pending.length}・重大 {crit}<br />押した記録 {doneN}（進める・対応した{approvedN}／見送る・対応不要{rejectedN}）{operators.length ? ` ・ 対応者${operators.length}名` : ""}
                     </div>
                   </Card>
                 </div>
               );
             })()}
 
-            {/* 承認キュー（全幅）— 提案を確認して適用。適用は承認分のみ。 */}
-            <div style={{ marginTop: 22 }}>
-              <SectionTitle icon={<Zap size={16} color="#0891b2" />} title="承認キュー" note="AIの提案を確認して適用。適用されるのは承認した分だけ（書き込みは承認後のみ）。" />
-              {pending.length === 0 && <Empty text="承認待ちはありません。" />}
-              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                {pending.map((p) => <ProposalCard key={p.id} p={p} decide={decide} onClient={goClient} url={propUrl(p)} />)}
-              </div>
-              {approvalLog.length > 0 && (
-                <div style={{ marginTop: 14 }}>
-                  <button onClick={() => setShowLog((v) => !v)} style={{ border: "none", background: "none", cursor: "pointer", fontSize: 12.5, fontWeight: 700, color: "#64748b", padding: 0 }}>
-                    <Clock size={13} style={{ verticalAlign: "-2px", marginRight: 4 }} />承認ログ {approvalLog.length}件 {showLog ? "▲" : "▼"}
-                  </button>
-                  {showLog && (
-                    <div style={{ background: "#fff", border: "1px solid #eaeeec", borderRadius: 12, boxShadow: "0 1px 2px rgba(16,42,31,.04)", overflow: "hidden", marginTop: 8 }}>
-                      <div style={{ display: "grid", gridTemplateColumns: "1fr 0.7fr 0.9fr 1.4fr 0.8fr 0.5fr", padding: "8px 12px", background: TH_BG, fontSize: 11, fontWeight: 700, color: TH_FG }}>
-                        <span>クライアント</span><span>媒体</span><span>提案</span><span>判断・理由</span><span>担当・日時</span><span></span>
-                      </div>
-                      {approvalLog.map((l, i) => (
-                        <div key={l.key} style={{ display: "grid", gridTemplateColumns: "1fr 0.7fr 0.9fr 1.4fr 0.8fr 0.5fr", alignItems: "center", padding: "8px 12px", fontSize: 12, borderTop: i ? "1px solid #f1f5f4" : "none" }}>
-                          <span style={{ fontWeight: 600 }}>{l.client}</span>
-                          <span><MediaPill m={l.media} /></span>
-                          <span style={{ color: "#475569" }}>{l.kind}</span>
-                          <span style={{ color: l.decision === "approved" ? "#0891b2" : "#dc2626", fontWeight: 700 }}>{l.decision === "approved" ? "承認" : "却下"}{l.reason ? <span style={{ color: "#94a3b8", fontWeight: 400 }}>・{l.reason}</span> : null}</span>
-                          <span style={{ color: "#94a3b8", fontSize: 11 }}>{l.by}・{l.at}</span>
-                          <span><button onClick={() => undecide(l.key)} style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 6, border: "1px solid #d7e0db", background: "#fff", cursor: "pointer", color: "#475569" }}>戻す</button></span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
           </>
         )}
 
@@ -694,7 +691,7 @@ export default function AdOpsConsole() {
                 { label: "平均CPA", value: totals.cpa ? yen(totals.cpa) : "—", sub: totals.cv ? "" : "CV0のため算出不可" },
                 { label: "合計CV", value: totals.cv + "件", sub: dataInfo ? dataInfo.period : "" },
                 { label: "平均ROAS", value: totals.roas ? totals.roas.toFixed(1) + "x" : "—", sub: "計測対象のみ" },
-                { label: "アラート", value: alerts.length + "件", sub: pending.length + "件が承認待ち", alert: alerts.length > 0 },
+                { label: "アラート", value: alerts.length + "件", sub: "改善の提案 " + pending.length + "件", alert: alerts.length > 0 },
               ].map((k) => (
                 <Card key={k.label}>
                   <div style={{ fontSize: 12, color: "#64748b", marginBottom: 6 }}>{k.label}</div>
@@ -829,7 +826,7 @@ export default function AdOpsConsole() {
               </div>
 
               <div className="no-print">
-                <SectionTitle icon={<Zap size={16} color="#0891b2" />} title="この社の承認待ち" note={props.length ? "" : "承認待ちはありません。"} />
+                <SectionTitle icon={<Zap size={16} color="#0891b2" />} title="この社の改善の提案" note={props.length ? "承認＝担当が修正画面で行うと決める／却下＝今回は行わない。この画面から広告は変わりません。" : "改善の提案はありません。"} />
                 <div style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: props.length ? 22 : 8 }}>
                   {props.map((p) => <ProposalCard key={p.id} p={p} decide={decide} onClient={null} hideClient url={propUrl(p)} />)}
                 </div>
@@ -1390,10 +1387,14 @@ function ProposalCard({ p, decide, onClient, hideClient, url }) {
         {p.impact && <div style={{ fontSize: 12, color: "#0e7490", marginBottom: 8, background: "#ecf7fa", border: "1px solid #cfe8ee", borderRadius: 8, padding: "6px 10px" }}><b>📈 期待効果 </b>{p.impact}</div>}
         {p.actionValue && <div style={{ fontSize: 12, color: "#92400e", marginBottom: 10, background: "#fff8ec", border: "1px solid #fde3bf", borderRadius: 8, padding: "6px 10px" }}><b>🎯 目安 </b>{p.actionValue}</div>}
         <Playbook kind={p.kind} />
-        <div style={{ display: "flex", gap: 8 }}>
-          <button onClick={() => decide(p, "approved")} style={btnP}><Check size={15} />{p.twoStep ? "レビュー承認" : "承認"}</button>
-          <button onClick={() => decide(p, "rejected")} style={btnS}><X size={15} /> 却下</button>
-          {url && <a href={url} target="_blank" rel="noopener noreferrer" style={{ ...btnS, textDecoration: "none", marginLeft: "auto", color: platformColor(p.media) }}>↗ 修正画面</a>}
+        {/* 修正依頼 #23：承認・却下が何に対する判断かを、押す前に分かるように書く */}
+        <div style={{ fontSize: 11.5, color: "#475569", marginBottom: 8, lineHeight: 1.6 }}>
+          <span style={{ color: "#94a3b8" }}>承認＝この変更を担当が媒体の管理画面（↗ 修正画面）で行うと決める。却下＝今回は行わない（理由を残す）。どちらもこの画面から広告は変わりません。</span>
+        </div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+          <button onClick={() => decide(p, "approved")} title="この変更を行うと決めて記録する（広告の変更は修正画面から担当が行う）" style={{ ...btnP, whiteSpace: "nowrap" }}><Check size={15} />{p.twoStep ? "レビュー承認（進める）" : "承認（進める）"}</button>
+          <button onClick={() => decide(p, "rejected")} title="今回は行わない。理由を記録する" style={{ ...btnS, whiteSpace: "nowrap" }}><X size={15} /> 却下（見送る）</button>
+          {url && <a href={url} target="_blank" rel="noopener noreferrer" style={{ ...btnS, textDecoration: "none", marginLeft: "auto", whiteSpace: "nowrap", color: platformColor(p.media) }}>↗ 修正画面</a>}
         </div>
       </div>
     </div>
@@ -1444,13 +1445,24 @@ function PortfolioGrid({ clients, onOpen }) {
   );
 }
 // ① 今日の要対応：運用者がまず見るパネル。重要度順・事実+推奨対応つき・確認済み/様子見/メモで対応管理。
-function TodayActions({ items, handled, ops, approvals, onClient, onAck, onSnooze, onUntilWorse, onMemo, onClear, onDecide, onUndo, generatedAt }) {
+// アラートの「やること」（修正依頼 #23）。monitor.py の approve「担当（…）」から中身を取り出す。無ければプレイブックの最初の手順
+function todo(a) {
+  const t = (a.action || "").trim();
+  // 「上長（…）」「担当（…）」「接続担当：…」→ 中身を先に、担当以外の人は後ろに（）で添える
+  const m = t.match(/^([^（(：:]{1,8})[（(](.+)[）)]$/) || t.match(/^([^（(：:]{1,8})[：:]\s*(.+)$/);
+  const body = m ? (m[1] === "担当" ? m[2] : `${m[2]}（${m[1]}）`) : t;
+  if (body) return body;
+  const pb = playbookFor(a.kind);
+  return pb ? pb.steps[0] : "";
+}
+function TodayActions({ items, handled, ops, approvals, onClient, onAck, onSnooze, onUntilWorse, onMemo, onClear, onDecide, onUndo, generatedAt, proposals = [], renderProposal, log }) {
   const [editKey, setEditKey] = useState(null);
   const [draft, setDraft] = useState("");
   const [showHandled, setShowHandled] = useState(false);
   const crit = items.filter((i) => i.severity === "critical").length;
   const warn = items.filter((i) => i.severity === "warning").length;
   const info = items.filter((i) => i.severity === "info").length;
+  const np = proposals.length;
   const accent = crit ? "#dc2626" : warn ? "#d97706" : "#0891b2";
   const nh = (handled || []).length;
   const btn = { fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 6, border: "1px solid #d7e0db", background: "#fff", cursor: "pointer", color: "#475569" };
@@ -1470,7 +1482,7 @@ function TodayActions({ items, handled, ops, approvals, onClient, onAck, onSnooz
           </div>
           <div style={{ fontSize: 12, color: "#475569", marginTop: 2 }}>{a.fact}</div>
           {a.note && <div style={{ fontSize: 11.5, color: "#0e3a46", marginTop: 3, background: "#eef7f9", borderRadius: 6, padding: "3px 7px" }}>🗂 {a.note}</div>}
-          {a.action && <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 2 }}><b style={{ color: "#0891b2" }}>対応 </b>{a.action}</div>}
+          {todo(a) && <div style={{ fontSize: 11.5, color: "#334155", marginTop: 3 }}><b style={{ color: "#0891b2" }}>やること </b>{todo(a)}</div>}
           <div style={{ marginTop: 5 }}><Playbook kind={a.kind} /></div>
           {op.memo && editKey !== a.key && <div style={{ fontSize: 11.5, color: "#0e3a46", marginTop: 3, background: "#fff8e1", borderRadius: 6, padding: "3px 7px" }}>📝 {op.memo}</div>}
           {editKey === a.key ? (
@@ -1482,8 +1494,8 @@ function TodayActions({ items, handled, ops, approvals, onClient, onAck, onSnooz
             </div>
           ) : (
             <div onClick={stop} style={{ display: "flex", gap: 6, marginTop: 6, flexWrap: "wrap" }}>
-              <button style={{ ...btn, background: "linear-gradient(180deg,#06b6d4,#0891b2)", color: "#fff", border: "none", boxShadow: "0 1px 2px rgba(8,145,178,.3)" }} onClick={() => onDecide && onDecide(a, "approved")}><Check size={12} style={{ verticalAlign: "-2px" }} /> 承認</button>
-              <button style={{ ...btn, color: "#b91c1c", borderColor: "#f0c9c9" }} onClick={() => onDecide && onDecide(a, "rejected")}><X size={12} style={{ verticalAlign: "-2px" }} /> 却下</button>
+              <button style={{ ...btn, background: "linear-gradient(180deg,#06b6d4,#0891b2)", color: "#fff", border: "none", boxShadow: "0 1px 2px rgba(8,145,178,.3)" }} title="「やること」を済ませた（何をしたかを記録できます）" onClick={() => onDecide && onDecide(a, "approved")}><Check size={12} style={{ verticalAlign: "-2px" }} /> 対応した</button>
+              <button style={{ ...btn, color: "#b91c1c", borderColor: "#f0c9c9" }} title="意図どおり等で、手を入れない（理由を記録します）" onClick={() => onDecide && onDecide(a, "rejected")}><X size={12} style={{ verticalAlign: "-2px" }} /> 対応不要</button>
               <button style={btn} title="7日間、画面と朝の通知に出さない" onClick={() => onSnooze(a.key, 7)}>7日止める</button>
               <button style={btn} title="30日間、画面と朝の通知に出さない" onClick={() => onSnooze(a.key, 30)}>30日止める</button>
               <button style={btn} title="今より重くなったら（注意→悪化→重大）また出す" onClick={() => onUntilWorse(a.key, a.severity)}>悪化したら出す</button>
@@ -1497,7 +1509,7 @@ function TodayActions({ items, handled, ops, approvals, onClient, onAck, onSnooz
     );
   };
 
-  if (!items.length && !nh) {
+  if (!items.length && !nh && !np) {
     return (
       <div style={{ background: "#fff", border: "1px solid #eaeeec", borderTop: "3px solid #0891b2", borderRadius: 12, padding: "16px 18px", marginBottom: 20, display: "flex", alignItems: "center", gap: 10 }}>
         <ShieldCheck size={20} color="#0891b2" />
@@ -1513,16 +1525,17 @@ function TodayActions({ items, handled, ops, approvals, onClient, onAck, onSnooz
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <AlertTriangle size={18} color={items.length ? accent : "#0891b2"} />
-          <span style={{ fontSize: 15, fontWeight: 700, color: "#0e3a46" }}>今日の要対応 <span style={{ color: items.length ? accent : "#0891b2" }}>{items.length}件</span></span>
+          <span style={{ fontSize: 15, fontWeight: 700, color: "#0e3a46" }}>今日の要対応 <span style={{ color: items.length ? accent : "#0891b2" }}>{items.length + np}件</span></span>
         </div>
         <div style={{ display: "flex", gap: 8, fontSize: 11.5, fontWeight: 700 }}>
           {crit > 0 && <span style={{ color: "#dc2626" }}>● 要対応 {crit}</span>}
           {warn > 0 && <span style={{ color: "#d97706" }}>● 注意 {warn}</span>}
           {info > 0 && <span style={{ color: "#0891b2" }}>● 提案 {info}</span>}
+          {np > 0 && <span style={{ color: "#4338ca" }}>● 改善の提案 {np}</span>}
           {generatedAt && <span style={{ color: "#94a3b8", fontWeight: 400 }}>監視 {generatedAt}</span>}
         </div>
       </div>
-      {items.length ? (
+      {items.length || np ? (
         <>
           {[["miss", "ミス・停止（先に確認）", "#b91c1c"], ["perf", "数値の変化（分析は Report GLASS）", "#0e7490"]].map(([g, label, col]) => {
             const gi = items.filter((a) => (a.group === "miss" ? "miss" : "perf") === g);
@@ -1533,6 +1546,13 @@ function TodayActions({ items, handled, ops, approvals, onClient, onAck, onSnooz
               </div>
             ) : null;
           })}
+          {np > 0 && (
+            <div style={{ marginTop: 10, marginBottom: 6 }}>
+              <div style={{ fontSize: 12, fontWeight: 700, color: "#4338ca", margin: "4px 0 2px" }}>改善の提案（AIの下書き） {np}件</div>
+              <div style={{ fontSize: 11, color: "#94a3b8", marginBottom: 6 }}>承認すると「進める」と記録されます。広告の変更は担当が修正画面から行います（この画面からは変わりません）。</div>
+              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>{proposals.map(renderProposal)}</div>
+            </div>
+          )}
         </>
       ) : (
         <div style={{ fontSize: 12.5, color: "#64748b", padding: "4px 2px" }}>未対応はありません（対応済み・様子見 {nh}件）。</div>
@@ -1547,7 +1567,7 @@ function TodayActions({ items, handled, ops, approvals, onClient, onAck, onSnooz
               {handled.map((a) => {
                 const op = (ops && ops[a.key]) || {};
                 const dec = approvals && approvals["alert:" + a.key];
-                const st = dec ? ((dec.decision === "approved" ? "✅ 承認" : "🚫 却下") + (dec.reason ? `・${dec.reason}` : ""))
+                const st = dec ? ((dec.decision === "approved" ? "✅ 対応した" : "🚫 対応不要") + (dec.reason ? `・${dec.reason}` : ""))
                   : op.status === "ack" ? "確認済み" : op.status === "snooze" ? `止め中〜${(op.until || "").slice(0, 10)}`
                   : op.status === "untilWorse" ? "悪化したら出す" : "";
                 const by = dec ? dec.by : op.by;
@@ -1565,6 +1585,7 @@ function TodayActions({ items, handled, ops, approvals, onClient, onAck, onSnooz
           )}
         </div>
       )}
+      {log}
     </div>
   );
 }
