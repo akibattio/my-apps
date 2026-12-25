@@ -46,6 +46,7 @@ console/creatives_weekly.json
 console/ga4.json
 console/assets.json
 console/changes.json
+console/exclusions.json
 
 # 実行ログ
 logs/

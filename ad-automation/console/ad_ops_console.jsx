@@ -270,6 +270,7 @@ export default function AdOpsConsole() {
   const [changeLog, setChangeLog] = useState({ entries: [] }); // 各社の「履歴」タブの記録（KV changeLog・2026-12-14）
   const [gChanges, setGChanges] = useState(null); // Google広告の変更履歴（changes.json・読むだけ）
   const [assetPerf, setAssetPerf] = useState(null); // アセット別の成果（Google・assets.json）修正依頼#11・#15
+  const [excl, setExcl] = useState(null); // 除外候補（Google・exclusions.json）修正依頼#12
   const [periodData, setPeriodData] = useState(null); // 過去13か月の日次（期間集計用・history.json）
   useEffect(() => {
     fetch("./data.json", { cache: "no-store" })
@@ -309,6 +310,10 @@ export default function AdOpsConsole() {
     fetch("./changes.json", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((j) => { if (j && j.byAccount) setGChanges(j); })
+      .catch(() => {});
+    fetch("./exclusions.json", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => { if (j && j.byAccount) setExcl(j); })
       .catch(() => {});
     fetch("./assets.json", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
@@ -844,6 +849,10 @@ export default function AdOpsConsole() {
                     ))}
                   </div>
                 </>
+              )}
+              {/* 除外候補（修正依頼 #12・Google のみ） */}
+              {ch === "google" && excl && excl.byAccount[`${cl.client}|google`] && (
+                <ExclusionCandidates rec={excl.byAccount[`${cl.client}|google`]} period={excl.period} generated={excl.generated} />
               )}
               {/* アセット別の成果は Google広告のタブのいちばん下（2026-12-14 秋葉さん指示） */}
               {ch === "google" && assetPerf && assetPerf.byAccount[`${cl.client}|google`] && (
@@ -2293,6 +2302,62 @@ function RgReport({ slug, tab, onTabs }) {
 
 // アセット別の成果（Google）：画像・動画はサムネイル、見出し・説明文は文字で。表示・クリック・費用・CV と、キーイベントごとの CV。
 // 修正依頼 #11（サムネイルでパッと見でわかるように）・#15（アセットごと・画像や動画・キーイベント1つ1つの数値）。
+// ===== 除外候補（修正依頼 #12・2026-12-25 Google のみ）=====
+// データは fetch_exclusion_candidates.py の exclusions.json（直近30日）。見るための一覧で、除外・停止は担当が Google広告の画面で行う。
+function ExclusionCandidates({ rec, period, generated }) {
+  const tabs = [["terms", "検索語句"], ["placements", "プレースメント"], ["assets", "アセット"]];
+  const [tab, setTab] = useState("terms");
+  const [copied, setCopied] = useState(false);
+  const rows = rec[tab] || [];
+  const err = rec[tab + "Error"];
+  const yen = (v) => "¥" + Math.round(v || 0).toLocaleString();
+  const n = (v) => (v || 0).toLocaleString();
+  const R = (v) => <span style={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{v}</span>;
+  const pill = (on) => ({ padding: "4px 10px", borderRadius: 999, fontSize: 11.5, fontWeight: 600, cursor: "pointer",
+    border: "1px solid " + (on ? "#0891b2" : "#e2e8f0"), background: on ? "#e6f5f8" : "#fff", color: on ? "#0e7490" : "#475569" });
+  const rule = tab === "terms" ? `CV0 で費用 ${yen(rec.threshold)} 以上（${rec.thresholdSrc || "全社既定値"}）。除外済みの語句は出しません。`
+    : tab === "placements" ? `ディスプレイ・動画の配信先で、CV0 で費用 ${yen(rec.placementMin || 1000)} 以上（全社既定値）。P-MAX の配信先は Google が費用を出さないため入りません。`
+    : `配信中のアセットで、Google の評価が「低」／CV0 で費用 ${yen(rec.threshold)} 以上／同じ広告グループ・種類の平均CTRの半分未満（表示1,000回以上）のどれか。`;
+  const copyText = () => {
+    const t = rows.map((r) => tab === "placements" ? (r.placement || r.text) : r.text).join("\n");
+    try { navigator.clipboard.writeText(t).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }); } catch (e) {}
+  };
+  const tmpl = "minmax(200px,2.2fr) minmax(140px,1.4fr) 0.6fr 0.55fr 0.7fr 0.45fr minmax(150px,1.5fr)";
+  return (
+    <div style={{ marginBottom: 22 }}>
+      <SectionTitle icon={<Target size={16} color="#0891b2" />} title="除外候補（Google）" note={`直近30日（${period || ""}）・取得 ${generated || ""}。見るための一覧です。除外・停止は担当が Google広告の画面で行います（この画面からは変わりません）。`} />
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", marginBottom: 8 }}>
+        {tabs.map(([k, label]) => <button key={k} onClick={() => setTab(k)} style={pill(tab === k)}>{label} {(rec[k] || []).length}</button>)}
+        {rows.length > 0 && tab !== "assets" && <button onClick={copyText} style={{ ...pill(false), marginLeft: "auto" }}>{copied ? "コピーしました" : `${tabs.find((t) => t[0] === tab)[1]}をまとめてコピー`}</button>}
+      </div>
+      <div style={{ fontSize: 11.5, color: "#64748b", marginBottom: 8 }}>候補の決まり：{rule}（全社既定値は要確認）</div>
+      {err ? <Empty text="この口座のこの一覧は取得できませんでした（実行の記録を確認）。" /> : rows.length === 0 ? <Empty text="候補はありません。" /> : (
+        <div style={{ background: "#fff", border: "1px solid #eaeeec", borderRadius: 12, overflowX: "auto" }}>
+          <div style={{ display: "grid", gridTemplateColumns: tmpl, gap: 8, padding: "8px 12px", background: TH_BG, fontSize: 11, fontWeight: 700, color: TH_FG, minWidth: 900 }}>
+            <span>{tab === "terms" ? "検索語句" : tab === "placements" ? "配信先" : "アセット"}</span><span>キャンペーン ／ 広告グループ</span>
+            {R("表示")}{R("クリック")}{R("費用")}{R("CV")}<span>候補にした理由</span>
+          </div>
+          {rows.map((r, i) => (
+            <div key={i} style={{ display: "grid", gridTemplateColumns: tmpl, gap: 8, alignItems: "center", padding: "8px 12px", fontSize: 12, borderTop: "1px solid #f1f5f4", minWidth: 900 }}>
+              <span style={{ minWidth: 0, overflowWrap: "anywhere", display: "flex", alignItems: "center", gap: 8 }}>
+                {r.img && <img src={r.img} alt="" style={{ width: 44, height: 44, objectFit: "cover", borderRadius: 6, flexShrink: 0 }} />}
+                {r.video && <img src={`https://i.ytimg.com/vi/${r.video}/default.jpg`} alt="" style={{ width: 56, height: 42, objectFit: "cover", borderRadius: 6, flexShrink: 0 }} />}
+                <span>
+                  {r.field && <span style={{ fontSize: 10.5, color: "#64748b", marginRight: 5 }}>[{r.field}]</span>}
+                  {r.url ? <a href={r.url} target="_blank" rel="noopener noreferrer" style={{ color: "#0e3a46" }}>{r.text}</a> : <span style={{ color: "#0e3a46", fontWeight: 600 }}>{r.text || "（名前なし）"}</span>}
+                  {r.added && <span title="キーワードとして登録済みの語句" style={{ fontSize: 10, marginLeft: 5, padding: "0 5px", borderRadius: 4, background: "#fff8e1", color: "#92400e" }}>登録済み</span>}
+                </span>
+              </span>
+              <span style={{ color: "#64748b", fontSize: 11, overflowWrap: "anywhere" }}>{r.campaign}{r.adGroup ? ` ／ ${r.adGroup}` : ""}</span>
+              {R(n(r.imp))}{R(n(r.clk))}{R(yen(r.cost))}{R(r.cv ? (Math.round(r.cv * 100) / 100).toLocaleString() : "0")}
+              <span style={{ color: "#b45309", fontSize: 11.5 }}>{r.reason}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 // データは fetch_asset_performance.py の assets.json（当月＝月初〜昨日・先月）。P-MAX のアセットグループの中の素材は、Google が素材ごとの数値を出していないため入らない。
 const ASSET_KINDS = [["all", "すべて"], ["img", "画像"], ["video", "動画"], ["head", "見出し"], ["desc", "説明文"], ["other", "その他"]];
 const assetKind = (a) => a.img ? "img" : a.video ? "video" : /見出し/.test(a.field) ? "head" : /説明文/.test(a.field) ? "desc" : "other";
