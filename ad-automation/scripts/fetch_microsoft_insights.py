@@ -207,7 +207,7 @@ def _mk_date(svc, d: datetime.date):
 
 def _run_report(account_id: str, report_type: str, scope_type: str,
                 columns: list[str], aggregation: str, start: str, end: str,
-                name_col: str | None = None) -> list[dict]:
+                name_col: str | None = None, raw: bool = False) -> list[dict]:
     """1レポートを submit→poll→download(CSV)→parse して行dictのリストで返す。読み取りのみ。
 
     report_type : 例 'CampaignPerformanceReport'（末尾 Request は付けない）
@@ -269,7 +269,27 @@ def _run_report(account_id: str, report_type: str, scope_type: str,
         if not result_path or not os.path.exists(result_path):
             return []  # データ無し（期間に実績が無い等）
         text = Path(result_path).read_text(encoding="utf-8-sig", errors="replace")
+    if raw:  # 列名（英名）そのままの行。複数の名前の列（キャンペーン名と広告グループ名など）を分けて使うとき（修正依頼 #12）
+        return _raw_rows(text, columns)
     return _parse_csv(text, name_col)
+
+
+def _raw_rows(text: str, columns: list[str]) -> list[dict]:
+    """CSV の先頭のメタ情報と末尾のコピーライト行を除き、要求した列名をキーにした行を返す。"""
+    rows = list(csv.reader(io.StringIO(text)))
+    hi = next((i for i, r in enumerate(rows) if sum(1 for c in r if c.strip().strip('"') in columns) >= 2), -1)
+    if hi < 0:
+        return []
+    head = [c.strip().strip('"') for c in rows[hi]]
+    out = []
+    for r in rows[hi + 1:]:
+        if not r or all((c or "").strip() == "" for c in r):
+            continue
+        first = (r[0] or "").strip()
+        if first.startswith("©") or "Microsoft Corporation" in first:
+            break
+        out.append({h: (r[i] if i < len(r) else "") for i, h in enumerate(head)})
+    return out
 
 
 def _parse_csv(text: str, name_col: str | None = None) -> list[dict]:

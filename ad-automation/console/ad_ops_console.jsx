@@ -850,10 +850,10 @@ export default function AdOpsConsole() {
                   </div>
                 </>
               )}
-              {/* 除外候補（修正依頼 #12・Google のみ） */}
-              {ch === "google" && excl && excl.byAccount[`${cl.client}|google`] && (
-                <ExclusionCandidates rec={excl.byAccount[`${cl.client}|google`]} period={excl.period} generated={excl.generated} />
-              )}
+              {/* 除外候補（修正依頼 #12・Google／Yahoo!検索・ディスプレイ／Meta／Microsoft） */}
+              {ch !== "total" && excl && Object.keys(excl.byAccount).filter((k) => k.startsWith(cl.client + "|") && chOf(k.slice(cl.client.length + 1)) === ch).map((k) => (
+                <ExclusionCandidates key={k} media={k.slice(cl.client.length + 1)} rec={excl.byAccount[k]} period={excl.period} generated={excl.generated} />
+              ))}
               {/* アセット別の成果は Google広告のタブのいちばん下（2026-12-14 秋葉さん指示） */}
               {ch === "google" && assetPerf && assetPerf.byAccount[`${cl.client}|google`] && (
                 <AssetPerformance byMonth={assetPerf.byAccount[`${cl.client}|google`]} months={assetPerf.months || []} generated={assetPerf.generated} />
@@ -2304,9 +2304,15 @@ function RgReport({ slug, tab, onTabs }) {
 // 修正依頼 #11（サムネイルでパッと見でわかるように）・#15（アセットごと・画像や動画・キーイベント1つ1つの数値）。
 // ===== 除外候補（修正依頼 #12・2026-12-25 Google のみ）=====
 // データは fetch_exclusion_candidates.py の exclusions.json（直近30日）。見るための一覧で、除外・停止は担当が Google広告の画面で行う。
-function ExclusionCandidates({ rec, period, generated }) {
-  const tabs = [["terms", "検索語句"], ["placements", "プレースメント"], ["assets", "アセット"]];
-  const [tab, setTab] = useState("terms");
+const EXCL_LABEL = { google: "Google", yahoo_search: "Yahoo! 検索", yahoo_display: "Yahoo! ディスプレイ", meta: "Meta", microsoft: "Microsoft" };
+function ExclusionCandidates({ rec, period, generated, media = "google" }) {
+  // 媒体ごとに出せる一覧が違う（Meta は検索語句なし、Yahoo! 検索は配信先なし、Yahoo! ディスプレイは検索語句なし）
+  const tabs = [["terms", "検索語句"], ["placements", media === "meta" ? "配信面" : "プレースメント"], ["assets", media === "google" || media === "microsoft" ? "アセット" : "広告"]]
+    .filter(([k]) => Array.isArray(rec[k]) || rec[k + "Error"]);
+  const [tab0, setTab] = useState(tabs.length ? tabs[0][0] : "terms");
+  const tab = tabs.some((t) => t[0] === tab0) ? tab0 : (tabs[0] || ["terms"])[0];
+  const name = EXCL_LABEL[media] || media;
+  const noExclInfo = media !== "google"; // Google 以外は、除外済みかどうかをレポートが出さない
   const [copied, setCopied] = useState(false);
   const rows = rec[tab] || [];
   const err = rec[tab + "Error"];
@@ -2315,9 +2321,12 @@ function ExclusionCandidates({ rec, period, generated }) {
   const R = (v) => <span style={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{v}</span>;
   const pill = (on) => ({ padding: "4px 10px", borderRadius: 999, fontSize: 11.5, fontWeight: 600, cursor: "pointer",
     border: "1px solid " + (on ? "#0891b2" : "#e2e8f0"), background: on ? "#e6f5f8" : "#fff", color: on ? "#0e7490" : "#475569" });
-  const rule = tab === "terms" ? `CV0 で費用 ${yen(rec.threshold)} 以上（${rec.thresholdSrc || "全社既定値"}）。除外済みの語句は出しません。`
-    : tab === "placements" ? `ディスプレイ・動画の配信先で、CV0 で費用 ${yen(rec.placementMin || 1000)} 以上（全社既定値）。P-MAX の配信先は Google が費用を出さないため入りません。`
-    : `配信中のアセットで、Google の評価が「低」／CV0 で費用 ${yen(rec.threshold)} 以上／同じ広告グループ・種類の平均CTRの半分未満（表示1,000回以上）のどれか。`;
+  const rule = tab === "terms" ? `CV0 で費用 ${yen(rec.threshold)} 以上（${rec.thresholdSrc || "全社既定値"}）。` + (noExclInfo ? "レポートが除外済みかどうかを出さないため、除外済みの語句も出ることがあります。" : "除外済みの語句は出しません。")
+    : tab === "placements" ? (media === "meta" ? `配信面（Facebook のフィード・Instagram のストーリーズ・Audience Network など）ごとに、CV0 で費用 ${yen(rec.placementMin || 1000)} 以上（全社既定値）。`
+      : media === "google" ? `ディスプレイ・動画の配信先で、CV0 で費用 ${yen(rec.placementMin || 1000)} 以上（全社既定値）。P-MAX の配信先は Google が費用を出さないため入りません。`
+      : `配信先のサイト・アプリで、CV0 で費用 ${yen(rec.placementMin || 1000)} 以上（全社既定値）。`)
+    : media === "google" ? `配信中のアセットで、Google の評価が「低」／CV0 で費用 ${yen(rec.threshold)} 以上／同じ広告グループ・種類の平均CTRの半分未満（表示1,000回以上）のどれか。`
+    : `CV0 で費用 ${yen(rec.threshold)} 以上／同じ${media === "meta" ? "キャンペーン" : "広告グループ"}の平均CTRの半分未満（表示1,000回以上）のどちらか。止めている物も入ることがあります。`;
   const copyText = () => {
     const t = rows.map((r) => tab === "placements" ? (r.placement || r.text) : r.text).join("\n");
     try { navigator.clipboard.writeText(t).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }); } catch (e) {}
@@ -2325,16 +2334,16 @@ function ExclusionCandidates({ rec, period, generated }) {
   const tmpl = "minmax(200px,2.2fr) minmax(140px,1.4fr) 0.6fr 0.55fr 0.7fr 0.45fr minmax(150px,1.5fr)";
   return (
     <div style={{ marginBottom: 22 }}>
-      <SectionTitle icon={<Target size={16} color="#0891b2" />} title="除外候補（Google）" note={`直近30日（${period || ""}）・取得 ${generated || ""}。見るための一覧です。除外・停止は担当が Google広告の画面で行います（この画面からは変わりません）。`} />
+      <SectionTitle icon={<Target size={16} color="#0891b2" />} title={`除外候補（${name}）`} note={`直近30日（${period || ""}）・取得 ${generated || ""}。見るための一覧です。除外・停止は担当が ${name.replace(/ .*/, "")} の管理画面で行います（この画面からは変わりません）。`} />
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", marginBottom: 8 }}>
         {tabs.map(([k, label]) => <button key={k} onClick={() => setTab(k)} style={pill(tab === k)}>{label} {(rec[k] || []).length}</button>)}
-        {rows.length > 0 && tab !== "assets" && <button onClick={copyText} style={{ ...pill(false), marginLeft: "auto" }}>{copied ? "コピーしました" : `${tabs.find((t) => t[0] === tab)[1]}をまとめてコピー`}</button>}
+        {rows.length > 0 && tab !== "assets" && !(media === "meta" && tab === "placements") && <button onClick={copyText} style={{ ...pill(false), marginLeft: "auto" }}>{copied ? "コピーしました" : `${tabs.find((t) => t[0] === tab)[1]}をまとめてコピー`}</button>}
       </div>
       <div style={{ fontSize: 11.5, color: "#64748b", marginBottom: 8 }}>候補の決まり：{rule}（全社既定値は要確認）</div>
       {err ? <Empty text="この口座のこの一覧は取得できませんでした（実行の記録を確認）。" /> : rows.length === 0 ? <Empty text="候補はありません。" /> : (
         <div style={{ background: "#fff", border: "1px solid #eaeeec", borderRadius: 12, overflowX: "auto" }}>
           <div style={{ display: "grid", gridTemplateColumns: tmpl, gap: 8, padding: "8px 12px", background: TH_BG, fontSize: 11, fontWeight: 700, color: TH_FG, minWidth: 900 }}>
-            <span>{tab === "terms" ? "検索語句" : tab === "placements" ? "配信先" : "アセット"}</span><span>キャンペーン ／ 広告グループ</span>
+            <span>{(tabs.find((t) => t[0] === tab) || ["", ""])[1]}</span><span>{media === "meta" ? "キャンペーン ／ 広告セット" : "キャンペーン ／ 広告グループ"}</span>
             {R("表示")}{R("クリック")}{R("費用")}{R("CV")}<span>候補にした理由</span>
           </div>
           {rows.map((r, i) => (

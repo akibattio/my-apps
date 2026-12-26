@@ -119,6 +119,83 @@ def assets(ga, cid, dr, t):
     return out[:LIMIT]
 
 
+def _t(acc_list, client, media):
+    a = next((x for x in acc_list if x.get("client") == client and x.get("media") == media), {})
+    tgt = a.get("target")
+    return (int(tgt), "目標CPA") if isinstance(tgt, (int, float)) and tgt > 0 else (DEFAULT_T, "全社既定値")
+
+
+def other_media(accs, s, e, out) -> int:
+    """Yahoo!・Microsoft・Meta（2026-12-25 秋葉さん「その後Yahoo! Meta Microsoftも」）。失敗しても Google の分は出す。"""
+    import os
+    import exclusion_other_media as om
+    ng = 0
+
+    def put(client, media, t, src, fn):
+        nonlocal ng
+        rec = {"threshold": t, "thresholdSrc": src, "placementMin": om.PLACEMENT_MIN}
+        try:
+            rec.update(fn())
+        except Exception as ex:
+            ng += 1
+            for k in ("terms", "placements", "assets"):
+                rec.setdefault(k + "Error", True)
+            print(f"  取得失敗（{media}）: {err(ex)}")
+            detail(f"    {client} {media}: {str(ex)[:160]}")
+        out[f"{client}|{media}"] = rec
+
+    try:
+        from media_accounts import load as load_media_accounts
+    except Exception as ex:
+        print("media_accounts 読込不可:", err(ex)); load_media_accounts = None
+    # Yahoo!（検索・ディスプレイ）
+    try:
+        from fetch_yahoo_insights import yahoo_enabled
+        if load_media_accounts and yahoo_enabled():
+            for y in load_media_accounts("yahoo") or []:
+                client, acct, kind = y.get("client"), str(y.get("accountId") or ""), (y.get("kind") or "search")
+                if not client or not acct:
+                    continue
+                media = "yahoo_display" if kind == "display" else "yahoo_search"
+                t, src = _t(accs, client, media)
+                put(client, media, t, src, lambda: om.yahoo_candidates(acct, kind, s, e, t))
+        else:
+            print("Yahoo!は接続情報が無いためスキップ")
+    except Exception as ex:
+        ng += 1; print("Yahoo!の除外候補を取れず:", err(ex))
+    # Microsoft
+    try:
+        from fetch_microsoft_insights import ms_enabled
+        if load_media_accounts and ms_enabled():
+            default_cid = os.environ.get("MS_ADS_CUSTOMER_ID", "")
+            try:
+                for m in load_media_accounts("microsoft") or []:
+                    client, acct = m.get("client"), str(m.get("accountId") or "")
+                    if not client or not acct:
+                        continue
+                    os.environ["MS_ADS_CUSTOMER_ID"] = str(m.get("customerId") or default_cid)
+                    t, src = _t(accs, client, "microsoft")
+                    put(client, "microsoft", t, src, lambda: om.ms_candidates(acct, s, e, t))
+            finally:
+                os.environ["MS_ADS_CUSTOMER_ID"] = default_cid
+        else:
+            print("Microsoftは接続情報が無いためスキップ")
+    except Exception as ex:
+        ng += 1; print("Microsoftの除外候補を取れず:", err(ex))
+    # Meta
+    tok = os.environ.get("SOFCOM_META_SYSTEM_USER_TOKEN", "").strip()
+    if tok:
+        for a in accs:
+            if a.get("media") != "meta" or not a.get("acct") or a.get("status") == "error":
+                continue
+            client, acct = a["client"], str(a["acct"])
+            t, src = _t(accs, client, "meta")
+            put(client, "meta", t, src, lambda: om.meta_candidates(acct, s, e, t, tok))
+    else:
+        print("Metaは接続情報が無いためスキップ")
+    return ng
+
+
 def main():
     load_env()
     dpath = PROJ / "console" / "data.json"
@@ -150,12 +227,18 @@ def main():
                 print(f"  取得失敗（google・{kind}）: {err(ex)}")
                 detail(f"    {a['client']} {kind}: {str(ex)[:160]}")
         out[f"{a['client']}|google"] = rec
+    ng += other_media(json.loads(dpath.read_text(encoding="utf-8")).get("accounts", []), s.isoformat(), e.isoformat(), out)
     OUT.write_text(json.dumps({"generated": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
                                "period": f"{s.isoformat()}〜{e.isoformat()}", "byAccount": out},
                               ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-    n = {k: sum(len(v.get(k, [])) for v in out.values()) for k in ("terms", "placements", "assets")}
-    print(f"console/exclusions.json 出力: {len(out)}口座 / 検索語句{n['terms']}件・プレースメント{n['placements']}件・"
-          f"アセット{n['assets']}件 / 失敗{ng}件")
+    for fam in ("google", "yahoo", "meta", "microsoft"):
+        vs = [v for k, v in out.items() if k.split("|")[-1].startswith(fam)]
+        if not vs:
+            continue
+        n = {k: sum(len(v.get(k, [])) for v in vs) for k in ("terms", "placements", "assets")}
+        print(f"console/exclusions.json {fam}: {len(vs)}口座 / 検索語句{n['terms']}件・プレースメント{n['placements']}件・"
+              f"アセット{n['assets']}件")
+    print(f"console/exclusions.json 出力: {len(out)}口座 / 失敗{ng}件")
 
 
 if __name__ == "__main__":
