@@ -193,6 +193,8 @@ def other_media(accs, s, e, out) -> int:
             put(client, "meta", t, src, lambda: om.meta_candidates(acct, s, e, t, tok))
     else:
         print("Metaは接続情報が無いためスキップ")
+    for k in sorted(om.STATS):  # 件数だけ（取引先の情報は入れない）
+        print(f"  {k}: {om.STATS[k]}")
     return ng
 
 

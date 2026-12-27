@@ -23,6 +23,44 @@ CTR_RATIO = 0.5
 CTR_MIN_IMP = 1000
 LIMIT = 100
 
+# 記録に出す件数（取引先の情報は入れない）。原因を分けるため：レポートが空か・読み方が合わないか・候補が無いか
+STATS: dict = {}
+
+
+def _count(key: str, n: int) -> None:
+    STATS[key] = STATS.get(key, 0) + n
+
+
+def _lines(text: str) -> int:
+    return sum(1 for ln in (text or "").splitlines() if ln.strip())
+
+
+def ms_fault_codes(ex) -> list[str]:
+    """Microsoft の WebFault から、エラーの番号・種類名だけを取り出す（本文・ID は出さない）。"""
+    import re
+    out = []
+
+    def walk(o, depth=0):
+        if depth > 8 or o is None:
+            return
+        if isinstance(o, (list, tuple)):
+            for x in o:
+                walk(x, depth + 1)
+            return
+        keys = getattr(o, "__keylist__", None)
+        if not keys:
+            return
+        for k in keys:
+            v = getattr(o, k, None)
+            if k in ("Code", "ErrorCode"):
+                t = str(v)
+                if re.fullmatch(r"[A-Za-z0-9_]{1,60}", t):
+                    out.append(t)
+            else:
+                walk(v, depth + 1)
+    walk(getattr(getattr(ex, "fault", None), "detail", None))
+    return sorted(set(out))
+
 # Yahoo! の CSV の見出し（英名・日本語のどちらでも）→ 項目名
 Y_ALIAS = {
     "CAMPAIGN_NAME": {"CAMPAIGN_NAME", "キャンペーン名"}, "ADGROUP_NAME": {"ADGROUP_NAME", "広告グループ名"},
@@ -97,7 +135,9 @@ def yahoo_candidates(acct: str, kind: str, s: str, e: str, t: int) -> dict:
     rec = {}
     if kind == "search":
         f = ["CAMPAIGN_NAME", "ADGROUP_NAME", "SEARCH_QUERY", "IMPS", "CLICKS", "COST", "CONVERSIONS"]
-        rows = yahoo_rows(_report_csv(acct, "search", f, s, e, report_type="SEARCH_QUERY"), f)
+        txt = _report_csv(acct, "search", f, s, e, report_type="SEARCH_QUERY")
+        rows = yahoo_rows(txt, f)
+        _count("yahoo検索 検索語句レポートの行", _lines(txt)); _count("yahoo検索 検索語句の読めた行", len(rows))
         agg = {}
         for r in rows:
             k = (r.get("CAMPAIGN_NAME", ""), r.get("ADGROUP_NAME", ""), r.get("SEARCH_QUERY", ""))
@@ -107,9 +147,11 @@ def yahoo_candidates(acct: str, kind: str, s: str, e: str, t: int) -> dict:
         rec["terms"] = sorted(terms, key=lambda r: -r["cost"])[:LIMIT]
         f2 = ["CAMPAIGN_NAME", "ADGROUP_NAME", "AD_ID", "AD_NAME", "IMPS", "CLICKS", "COST", "CONVERSIONS"]
         ads = yahoo_rows(_report_csv(acct, "search", f2, s, e, report_type="AD"), f2)
+        _count("yahoo検索 広告の読めた行", len(ads))
     else:
         f = ["CAMPAIGN_NAME", "ADGROUP_NAME", "DELIVER_URL", "IMPS", "CLICKS", "COST", "CONVERSIONS"]
         rows = yahoo_rows(_report_csv(acct, "display", f, s, e), f)
+        _count("yahooディスプレイ 配信先の読めた行", len(rows))
         agg = {}
         for r in rows:
             k = (r.get("CAMPAIGN_NAME", ""), r.get("ADGROUP_NAME", ""), r.get("DELIVER_URL", ""))
@@ -137,8 +179,18 @@ def ms_candidates(acct: str, s: str, e: str, t: int) -> dict:
     from fetch_microsoft_insights import _run_report
     sc = "AccountThroughAdGroupReportScope"
 
+    fails = []
+
     def run(rt, cols):
-        return _run_report(acct, rt, sc, cols, "Summary", s, e, raw=True)
+        try:
+            rows = _run_report(acct, rt, sc, cols, "Summary", s, e, raw=True)
+        except Exception as ex:  # 1つのレポートが落ちても、ほかのレポートは出す
+            codes = ms_fault_codes(ex)
+            _count(f"microsoft {rt} 失敗（{type(ex).__name__}{'・' + '/'.join(codes) if codes else ''}）", 1)
+            fails.append((rt, ex))
+            return None
+        _count(f"microsoft {rt} の行", len(rows))
+        return rows
 
     def agg(rows, key_col):
         m = {}
@@ -149,16 +201,26 @@ def ms_candidates(acct: str, s: str, e: str, t: int) -> dict:
         return m
 
     rec = {}
-    q = agg(run("SearchQueryPerformanceReport", ["CampaignName", "AdGroupName", "SearchQuery", "Impressions", "Clicks", "Spend", "Conversions"]), "SearchQuery")
+    qr = run("SearchQueryPerformanceReport", ["CampaignName", "AdGroupName", "SearchQuery", "Impressions", "Clicks", "Spend", "Conversions"])
+    q = agg(qr or [], "SearchQuery")
+    if qr is None:
+        rec["termsError"] = True
     rec["terms"] = sorted([_cand(k[2], k[0], k[1], *v, reason=f"CV0で¥{t:,}以上") for k, v in q.items()
                            if k[2] and v[3] == 0 and v[2] >= t], key=lambda r: -r["cost"])[:LIMIT]
-    p = agg(run("PublisherUsagePerformanceReport", ["CampaignName", "AdGroupName", "PublisherUrl", "Impressions", "Clicks", "Spend", "Conversions"]), "PublisherUrl")
+    pr = run("PublisherUsagePerformanceReport", ["CampaignName", "AdGroupName", "PublisherUrl", "Impressions", "Clicks", "Spend", "Conversions"])
+    p = agg(pr or [], "PublisherUrl")
+    if pr is None:
+        rec["placementsError"] = True
     rec["placements"] = sorted([_cand(k[2], k[0], k[1], *v, reason=f"CV0で¥{PLACEMENT_MIN:,}以上", placement=k[2],
                                       url=("https://" + k[2]) if k[2] and not k[2].startswith("http") and "." in k[2] else "")
                                 for k, v in p.items() if k[2] and v[3] == 0 and v[2] >= PLACEMENT_MIN], key=lambda r: -r["cost"])[:LIMIT]
     rows = run("AssetPerformanceReport", ["CampaignName", "AdGroupName", "AssetId", "AssetContent", "AssetType", "Impressions", "Clicks", "Spend", "Conversions"])
+    if rows is None:
+        rec["assetsError"] = True
+    if len(fails) == 3:  # 3つとも落ちたら、口座ごとの失敗として数える
+        raise fails[-1][1]
     items = {}
-    for r in rows:
+    for r in rows or []:
         k = (r.get("CampaignName", ""), r.get("AdGroupName", ""), r.get("AssetId", ""))
         x = items.setdefault(k, {"text": r.get("AssetContent", "")[:200], "field": r.get("AssetType", ""), "campaign": k[0],
                                  "adGroup": k[1], "imp": 0, "clk": 0, "cost": 0.0, "cv": 0.0})
