@@ -35,6 +35,15 @@ def _lines(text: str) -> int:
     return sum(1 for ln in (text or "").splitlines() if ln.strip())
 
 
+def _term_stats(fam: str, rows: list, qcol: str, agg: dict, t: float) -> None:
+    """検索語句が0件のとき、データが無いのか・基準に届かないのかを分ける件数（金額・語句は出さない）。"""
+    _count(f"{fam} 検索語句が空の行", sum(1 for r in rows if not (r.get(qcol) or "").strip()))
+    _count(f"{fam} 検索語句（キャンペーン・広告グループ・語句で重複なし）", len(agg))
+    _count(f"{fam} 検索語句のうち費用が基準以上", sum(1 for v in agg.values() if v[2] >= t))
+    _count(f"{fam} 検索語句のうち費用が基準以上でCV0", sum(1 for k, v in agg.items() if k[2] and v[2] >= t and v[3] == 0))
+    _count(f"{fam} 検索語句のうち費用が1円以上", sum(1 for v in agg.values() if v[2] > 0))
+
+
 def ms_fault_codes(ex) -> list[str]:
     """Microsoft の WebFault から、エラーの番号・種類名だけを取り出す（本文・ID は出さない）。"""
     import re
@@ -143,6 +152,7 @@ def yahoo_candidates(acct: str, kind: str, s: str, e: str, t: int) -> dict:
             k = (r.get("CAMPAIGN_NAME", ""), r.get("ADGROUP_NAME", ""), r.get("SEARCH_QUERY", ""))
             a = agg.setdefault(k, [0, 0, 0.0, 0.0])
             a[0] += _f(r.get("IMPS")); a[1] += _f(r.get("CLICKS")); a[2] += _f(r.get("COST")); a[3] += _f(r.get("CONVERSIONS"))
+        _term_stats("yahoo検索", rows, "SEARCH_QUERY", agg, t)
         terms = [_cand(k[2], k[0], k[1], *v, reason=f"CV0で¥{t:,}以上") for k, v in agg.items() if k[2] and v[3] == 0 and v[2] >= t]
         rec["terms"] = sorted(terms, key=lambda r: -r["cost"])[:LIMIT]
         f2 = ["CAMPAIGN_NAME", "ADGROUP_NAME", "AD_ID", "AD_NAME", "IMPS", "CLICKS", "COST", "CONVERSIONS"]
@@ -181,9 +191,16 @@ def ms_candidates(acct: str, s: str, e: str, t: int) -> dict:
 
     fails = []
 
-    def run(rt, cols):
+    def run(rt, cols, extra=None):
         try:
-            rows = _run_report(acct, rt, sc, cols, "Summary", s, e, raw=True)
+            try:
+                rows = _run_report(acct, rt, sc, cols, "Summary", s, e, raw=True)
+            except Exception as ex0:
+                # 必須の列が足りないと断られたら、ID の列を足して1回だけ頼み直す（説明書に必須の列の記載が無いため）
+                if not extra or "RequiredColumnsNotSelected" not in ms_fault_codes(ex0):
+                    raise
+                rows = _run_report(acct, rt, sc, cols + [c for c in extra if c not in cols], "Summary", s, e, raw=True)
+                _count(f"microsoft {rt} ID の列を足して取得できた", 1)
         except Exception as ex:  # 1つのレポートが落ちても、ほかのレポートは出す
             codes = ms_fault_codes(ex)
             _count(f"microsoft {rt} 失敗（{type(ex).__name__}{'・' + '/'.join(codes) if codes else ''}）", 1)
@@ -203,6 +220,7 @@ def ms_candidates(acct: str, s: str, e: str, t: int) -> dict:
     rec = {}
     qr = run("SearchQueryPerformanceReport", ["CampaignName", "AdGroupName", "SearchQuery", "Impressions", "Clicks", "Spend", "Conversions"])
     q = agg(qr or [], "SearchQuery")
+    _term_stats("microsoft", qr or [], "SearchQuery", q, t)
     if qr is None:
         rec["termsError"] = True
     rec["terms"] = sorted([_cand(k[2], k[0], k[1], *v, reason=f"CV0で¥{t:,}以上") for k, v in q.items()
@@ -214,7 +232,8 @@ def ms_candidates(acct: str, s: str, e: str, t: int) -> dict:
     rec["placements"] = sorted([_cand(k[2], k[0], k[1], *v, reason=f"CV0で¥{PLACEMENT_MIN:,}以上", placement=k[2],
                                       url=("https://" + k[2]) if k[2] and not k[2].startswith("http") and "." in k[2] else "")
                                 for k, v in p.items() if k[2] and v[3] == 0 and v[2] >= PLACEMENT_MIN], key=lambda r: -r["cost"])[:LIMIT]
-    rows = run("AssetPerformanceReport", ["CampaignName", "AdGroupName", "AssetId", "AssetContent", "AssetType", "Impressions", "Clicks", "Spend", "Conversions"])
+    rows = run("AssetPerformanceReport", ["CampaignName", "AdGroupName", "AssetId", "AssetContent", "AssetType", "Impressions", "Clicks", "Spend", "Conversions"],
+               extra=["AccountId", "CampaignId", "AdGroupId", "AdId"])
     if rows is None:
         rec["assetsError"] = True
     if len(fails) == 3:  # 3つとも落ちたら、口座ごとの失敗として数える
